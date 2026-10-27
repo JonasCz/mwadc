@@ -1,0 +1,28 @@
+# Third-party vendor drops (SDKs, drivers, datasheets, binaries)
+/vendor/
+
+# Rust build output
+target/
+
+# Captured / generated data
+*.raw
+*.bin
+*.yuv
+*.cap
+*.log
+
+# Ghidra / reverse-engineering workspaces
+*.gpr
+*.rep/
+*.lock~
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

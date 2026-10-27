@@ -1,0 +1,242 @@
+== pro_capture_aio_4k_plus_rev_c_1_34.mwf  (size=6055561)
+  cksum=0x00003b16 ver=3 cbHeader=353(0x161) productID=0x114 hwVer='C' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture AIO 4K+' firmware=b'High Performance Firmware' build=2019-03-06 15:45:26 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x000001b3 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x002e1284(3019396) chk=0x08a99873 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x007f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e2405
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e3405
+  [5] Upgrade.FPGA       flashDst=0x00400000 len=0x002e1284(3019396) chk=0x08a99873 fileOff=0x2e4405
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x5c5689
+  payload_end=0x5c6689 filesize=0x5c6689
+== pro_capture_aio_4k_plus_rev_d_1_34.mwf  (size=6053673)
+  cksum=0x00003c06 ver=3 cbHeader=353(0x161) productID=0x114 hwVer='D' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture AIO 4K Plus' firmware=b'High Performance Firmware' build=2019-03-06 09:25:10 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x000001b3 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x002e0ed4(3018452) chk=0x088b217c fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x007f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e2055
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e3055
+  [5] Upgrade.FPGA       flashDst=0x00400000 len=0x002e0ed4(3018452) chk=0x088b217c fileOff=0x2e4055
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x5c4f29
+  payload_end=0x5c5f29 filesize=0x5c5f29
+== pro_capture_aio_4k_rev_a_1_34.mwf  (size=3389049)
+  cksum=0x00003b35 ver=3 cbHeader=353(0x161) productID=0x117 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture AIO 4K' firmware=b'High Performance Firmware' build=2020-04-15 12:23:53 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019ba7c(1686140) chk=0x053e96b6 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19cbfd
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19dbfd
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019ba7c(1686140) chk=0x053e96b6 fileOff=0x19ebfd
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x33a679
+  payload_end=0x33b679 filesize=0x33b679
+== pro_capture_aio_rev_b_1_34.mwf  (size=3392137)
+  cksum=0x00003b4c ver=3 cbHeader=353(0x161) productID=0x102 hwVer='B' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture AIO' firmware=b'High Performance Firmware' build=2019-02-22 11:33:54 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019c084(1687684) chk=0x0450f893 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19d205
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19e205
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019c084(1687684) chk=0x0450f893 fileOff=0x19f205
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x33b289
+  payload_end=0x33c289 filesize=0x33c289
+== pro_capture_aio_rev_c_1_34.mwf  (size=3381193)
+  cksum=0x00003aa1 ver=3 cbHeader=353(0x161) productID=0x102 hwVer='C' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture AIO' firmware=b'High Performance Firmware' build=2019-02-22 11:33:58 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019ab24(1682212) chk=0x049be37a fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19bca5
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19cca5
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019ab24(1682212) chk=0x049be37a fileOff=0x19dca5
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x3387c9
+  payload_end=0x3397c9 filesize=0x3397c9
+== pro_capture_dual_sdi_4k_plus_rev_a_1_34.mwf  (size=9771913)
+  cksum=0x00003ee8 ver=3 cbHeader=353(0x161) productID=0x127 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Dual SDI 4K Plus' firmware=b'High Performance Firmware' build=2018-12-27 15:42:33 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x000001f3 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x004a6d04(4877572) chk=0x084ce33b fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x00ff1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x4a7e85
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x4a8e85
+  [5] Upgrade.FPGA       flashDst=0x00800000 len=0x004a6d04(4877572) chk=0x084ce33b fileOff=0x4a9e85
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x950b89
+  payload_end=0x951b89 filesize=0x951b89
+== pro_capture_dual_sdi_rev_a_1_34.mwf  (size=3362809)
+  cksum=0x00003b13 ver=3 cbHeader=353(0x161) productID=0x106 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Dual SDI' firmware=b'High Performance Firmware' build=2019-02-25 14:28:20 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019873c(1673020) chk=0x04306cdc fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x1998bd
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19a8bd
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019873c(1673020) chk=0x04306cdc fileOff=0x19b8bd
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x333ff9
+  payload_end=0x334ff9 filesize=0x334ff9
+== pro_capture_dual_sdi_rev_b_1_34.mwf  (size=3359601)
+  cksum=0x00003c76 ver=3 cbHeader=353(0x161) productID=0x106 hwVer='B' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Dual SDI' firmware=b'High Performance Firmware' build=2019-02-25 13:27:44 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x001980f8(1671416) chk=0x046ab649 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x199279
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19a279
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x001980f8(1671416) chk=0x046ab649 fileOff=0x19b279
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x333371
+  payload_end=0x334371 filesize=0x334371
+== pro_capture_dual_sdi_rev_c_1_34.mwf  (size=3354521)
+  cksum=0x00003b2e ver=3 cbHeader=353(0x161) productID=0x106 hwVer='C' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Dual SDI' firmware=b'High Performance Firmware' build=2019-02-22 16:39:41 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019770c(1668876) chk=0x045bb2a8 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19888d
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19988d
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019770c(1668876) chk=0x045bb2a8 fileOff=0x19a88d
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x331f99
+  payload_end=0x332f99 filesize=0x332f99
+== pro_capture_dvi_rev_a_1_34.mwf  (size=3375265)
+  cksum=0x00003920 ver=3 cbHeader=353(0x161) productID=0x103 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture DVI' firmware=b'High Performance Firmware' build=2019-08-29 14:32:27 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x00199f90(1679248) chk=0x040d606e fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19b111
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19c111
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x00199f90(1679248) chk=0x040d606e fileOff=0x19d111
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x3370a1
+  payload_end=0x3380a1 filesize=0x3380a1
+== pro_capture_hdmi_4k_plus_rev_a_1_34.mwf  (size=6055241)
+  cksum=0x000039f7 ver=3 cbHeader=353(0x161) productID=0x115 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture HDMI 4K+' firmware=b'High Performance Firmware' build=2020-02-19 13:28:27 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x000001b3 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x002e11e4(3019236) chk=0x080d9106 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x007f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e2365
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e3365
+  [5] Upgrade.FPGA       flashDst=0x00400000 len=0x002e11e4(3019236) chk=0x080d9106 fileOff=0x2e4365
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x5c5549
+  payload_end=0x5c6549 filesize=0x5c6549
+== pro_capture_hdmi_4k_plus_rev_d_1_34.mwf  (size=6053377)
+  cksum=0x00003b65 ver=3 cbHeader=353(0x161) productID=0x115 hwVer='D' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture HDMI 4K+' firmware=b'High Performance Firmware' build=2019-12-04 16:55:32 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x000001b3 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x002e0e40(3018304) chk=0x0815fbe2 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x007f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e1fc1
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x2e2fc1
+  [5] Upgrade.FPGA       flashDst=0x00400000 len=0x002e0e40(3018304) chk=0x0815fbe2 fileOff=0x2e3fc1
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x5c4e01
+  payload_end=0x5c5e01 filesize=0x5c5e01
+== pro_capture_hdmi_4k_rev_a_1_34.mwf  (size=3383289)
+  cksum=0x00003b81 ver=3 cbHeader=353(0x161) productID=0x112 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture HDMI 4K' firmware=b'High Performance Firmware' build=2020-06-15 10:18:36 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019af3c(1683260) chk=0x04babe6d fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19c0bd
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19d0bd
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019af3c(1683260) chk=0x04babe6d fileOff=0x19e0bd
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x338ff9
+  payload_end=0x339ff9 filesize=0x339ff9
+== pro_capture_hdmi_rev_a_1_34.mwf  (size=3378305)
+  cksum=0x00003902 ver=3 cbHeader=353(0x161) productID=0x104 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture HDMI' firmware=b'High Performance Firmware' build=2018-12-13 10:41:55 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019a580(1680768) chk=0x04146c2c fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19b701
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19c701
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019a580(1680768) chk=0x04146c2c fileOff=0x19d701
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x337c81
+  payload_end=0x338c81 filesize=0x338c81
+== pro_capture_hexa_sd_rev_a_1_34.mwf  (size=3391337)
+  cksum=0x00003dac ver=3 cbHeader=353(0x161) productID=0x125 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Hexa SD' firmware=b'High Performance Firmware' build=2019-10-11 19:13:51 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019bef4(1687284) chk=0x04b5f737 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19d075
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19e075
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019bef4(1687284) chk=0x04b5f737 fileOff=0x19f075
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x33af69
+  payload_end=0x33bf69 filesize=0x33bf69
+== pro_capture_mini_hdmi_rev_c_1_34.mwf  (size=3352945)
+  cksum=0x00003f21 ver=3 cbHeader=353(0x161) productID=0x111 hwVer='C' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Mini HDMI' firmware=b'High Performance Firmware' build=2020-09-25 11:31:30 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x001973f8(1668088) chk=0x03f6b2fc fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x198579
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x199579
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x001973f8(1668088) chk=0x03f6b2fc fileOff=0x19a579
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x331971
+  payload_end=0x332971 filesize=0x332971
+== pro_capture_mini_sdi_rev_b_1_34.mwf  (size=3360977)
+  cksum=0x00003c31 ver=3 cbHeader=353(0x161) productID=0x113 hwVer='B' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Mini SDI' firmware=b'High Performance Firmware' build=2019-02-22 19:25:28 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x001983a8(1672104) chk=0x045edf54 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x199529
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19a529
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x001983a8(1672104) chk=0x045edf54 fileOff=0x19b529
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x3338d1
+  payload_end=0x3348d1 filesize=0x3348d1
+== pro_capture_quad_hdmi_rev_b_1_34.mwf  (size=3365993)
+  cksum=0x00003dfc ver=3 cbHeader=353(0x161) productID=0x110 hwVer='B' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Quad HDMI' firmware=b'High Performance Firmware' build=2019-09-10 13:33:19 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x00198d74(1674612) chk=0x03fff793 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x199ef5
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19aef5
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x00198d74(1674612) chk=0x03fff793 fileOff=0x19bef5
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x334c69
+  payload_end=0x335c69 filesize=0x335c69
+== pro_capture_quad_sdi_rev_b_1_34.mwf  (size=3356537)
+  cksum=0x00003a62 ver=3 cbHeader=353(0x161) productID=0x109 hwVer='B' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Quad SDI' firmware=b'High Performance Firmware' build=2019-02-25 10:36:32 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x00197afc(1669884) chk=0x041b3f06 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x198c7d
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x199c7d
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x00197afc(1669884) chk=0x041b3f06 fileOff=0x19ac7d
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x332779
+  payload_end=0x333779 filesize=0x333779
+== pro_capture_quad_sdi_rev_c_1_34.mwf  (size=3365481)
+  cksum=0x00003b3d ver=3 cbHeader=353(0x161) productID=0x109 hwVer='C' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture Quad SDI' firmware=b'High Performance Firmware' build=2019-02-25 10:04:16 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x00198c74(1674356) chk=0x0462cd2c fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x199df5
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19adf5
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x00198c74(1674356) chk=0x0462cd2c fileOff=0x19bdf5
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x334a69
+  payload_end=0x335a69 filesize=0x335a69
+== pro_capture_sdi_rev_a_1_34.mwf  (size=3390585)
+  cksum=0x00003a39 ver=3 cbHeader=353(0x161) productID=0x105 hwVer='A' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture SDI' firmware=b'High Performance Firmware' build=2019-02-25 15:59:39 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x0019bd7c(1686908) chk=0x0430a17e fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19cefd
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19defd
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x0019bd7c(1686908) chk=0x0430a17e fileOff=0x19eefd
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x33ac79
+  payload_end=0x33bc79 filesize=0x33bc79
+== pro_capture_sdi_rev_b_1_34.mwf  (size=3369041)
+  cksum=0x000038d5 ver=3 cbHeader=353(0x161) productID=0x105 hwVer='B' fwID=0 fwVer=0x00010022
+  product=b'Pro Capture SDI' firmware=b'High Performance Firmware' build=2019-08-29 09:59:38 nsec=7
+  [0] Factory.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x161
+  [1] Factory.BOOT.2     flashDst=0x00001000 len=0x00000020(32) chk=0x00000193 fileOff=0x1161
+  [2] Factory.FPGA       flashDst=0x00001020 len=0x00199368(1676136) chk=0x046f3931 fileOff=0x1181
+  [3] Factory.CLR.1      flashDst=0x003f1000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19a4e9
+  [4] Upgrade.CLR.1      flashDst=0x00000000 len=0x00001000(4096) chk=0x000ff000 fileOff=0x19b4e9
+  [5] Upgrade.FPGA       flashDst=0x00200000 len=0x00199368(1676136) chk=0x046f3931 fileOff=0x19c4e9
+  [6] Upgrade.BOOT.1     flashDst=0x00000000 len=0x00001000(4096) chk=0x000fee02 fileOff=0x335851
+  payload_end=0x336851 filesize=0x336851
