@@ -860,3 +860,87 @@ that loads a front-end built for hardware this card lacks. Its only appeal — k
 signed — is outweighed by the flashing risk and the front-end mismatch, and it is strictly worse than route A's
 reversible input-list patch (trivial on Linux, no signing issue) or prime-and-hold (no modification, donor once per
 boot). Not recommended.
+
+## 19. Route E: fake the lock by aliasing an I2C map (no donor, no patch) — found in the decompile, untested
+
+Prompted by the question "can we make the driver see a lock without a donor?". Sources: UG-214 §10.7 (sync routing) and
+§15.1 (I2C maps), re-decompiled `ProCaptureLib_64.lib` (Ghidra 12.2 in the OrbStack VM, `~/proj/out.c`).
+
+### 19.1 Negative result: no internal sync source in the ADV7842
+
+UG-214 Figure 119 / `SYNC_CH1_HS_SEL`, `SYNC_CH1_VS_SEL` (IO 0x07): sync channel 1 (the one the lib's STDI check uses)
+can only take HS_IN1, HS_IN2, HDMI-HS, and the sync-slicer outputs (`EMB_SYNC_1`, from the SYNC pins). The CP's free-run
+generator is **not** a selectable STDI input. STDI cannot measure the chip's own free-run sync.
+
+### 19.2 What the Component lock check really reads (verified, `_GetCPSignalStatus` @ 00109e90)
+
+With Component (or VGA without sync meter) selected, the whole signal decision comes from **seven reads at I2C address
+0x44 (the CP map)**; read errors are ignored (the byte stays 0, which means "no signal"):
+
+| CP reg | Used as |
+|---|---|
+| 0xB1 | bit7 `CH1_STDI_DVALID` (must be 1, else no signal); bit6 interlaced |
+| 0xB5 | bit7 must be 1; bits 4:3 / 6:5 = HS/VS polarity; bits 1:0 = sync type (1 → HS/VS, 2, else 4) |
+| 0xB8, 0xB9 | `CH1_FCL`: frame duration = `((B8&0x1F)<<8 \| B9) × 2.56e9 / 28.636e6` in 100 ns units |
+| 0xB3, 0xB4 | `B3>>3` = VS line count, `((B3&7)<<8 \| B4) + 1` = frame line count |
+| 0xC8 | read, and rewritten if it differs from a computed value (harmless) |
+
+Then IO 0x42[2] (`CP_LOCK_RAW`) picks LOCKED vs LOCKING; both start the FPGA writer. Nothing else in the ADV7842
+front-end reads the CP map for Component. (HDMI reads IO 0x6A/0x74/0x83 and HDMI-map registers, so it can't be faked
+this way: the IO map is not relocatable. CVBS/Y-C reads SDP map 0x90 regs 0x5A/0x56/0x52/0x59 and then uses a **hard-coded**
+720×480 or 720×576 timing, so it could be faked the same way, but it leaves the CP path unselected.)
+
+### 19.3 The trick
+
+UG-214 Table 96: 11 of the 12 maps have a programmable I2C address (IO map registers 0xF1…0xFE, e.g. CP = IO 0xFD,
+EDID = IO 0xFA). The IO map stays at 0x40 and is always reachable. The **EDID map is 256 bytes of plain read/write RAM**
+(UG-214 §8: "read/write mode through the general I2C interface at the EDID Map I2C address").
+
+1. Select Component through the SDK. The lib runs `_SetInputType` against the real CP/AFE.
+2. Configure the raw mode on the real CP (common register set of §7, free-run, `CH1_FR_LL`, line count 525).
+3. Move the CP map: IO 0xFD = a free 8-bit address (e.g. 0x46). Then move the EDID map onto the CP's old address:
+   IO 0xFA = 0x44. (Order matters: never two maps on one address.)
+4. Write the fake readbacks into EDID RAM through 0x44, for example 525 lines, 60 Hz, progressive, HS/VS:
+
+   | reg | value | meaning |
+   |---|---|---|
+   | 0xB1 | 0x80 | DVALID, progressive |
+   | 0xB5 | 0xF9 | valid, both polarities set, sync type 1 |
+   | 0xB8, 0xB9 | 0x07, 0x48 | FCL = 1864 → 16.66 ms |
+   | 0xB3 | 0x1A | VS lines = 3, frame lines high bits = 2 |
+   | 0xB4 | 0x0C | frame lines = 0x20C + 1 = 525 |
+
+   The lib now reports a valid, stable 525-line 60 Hz Component signal. A 720×480p60 table entry matches by itself;
+   `MWSetCustomVideoTiming` with the reported `syncInfo` gives any other geometry (§7 route A step 4).
+5. The lib then runs `StartInput` as for route A and re-writes PLL_DIV (IO map, still real) from the custom timing's
+   `cxTotal`. Its writes to "CP" (0x8F/0x90 free-run line length, 0xAB/0xAC, 0x91, 0xC3, 0xC8) land in EDID RAM, away
+   from the fake bytes, and are **lost**, so we own the real CP's `CH1_FR_LL` / line count at the new address.
+6. Restoring is optional: IO 0xFD = 0x44, IO 0xFA = 0x6C puts the maps back (IO map is always reachable). For continuous
+   capture, leave the alias in place; the lib sees a permanent "signal".
+
+Everything uses only the I2C access (Linux ioctl `0xC0125016/0x40125017`, Windows hidden property 0x40000005), which
+takes the 8-bit device address explicitly, so it works on the stock signed Windows driver. It gives route A's result
+(any geometry, no donor) without the VGA patch, and also removes the "one prime per driver load" restriction of §16.3.
+
+### 19.4 Risks (all untested)
+
+- The EDID map may not behave as plain RAM at offsets 0xB1…0xB9 (UG-214 mentions a 512-byte EDID RAM with checksums at
+  0x7F/0xFF/0x17F/0x1FF; check which 256-byte page the map exposes, and that EDID_A/B_ENABLE state doesn't matter).
+- Another device on the card's I2C bus might already use the chosen address; probe for NACK first.
+- The lib's CP-map reads/writes are no longer visible to the chip, so anything else the lib sets up through CP writes
+  after the alias (for example `_SetInputType` on an input change) must be redone by us. Keep input scan off.
+- `IsSyncInfoChanged` resets lib state when the fake values change; keep them constant.
+- Writing the wrong IO 0xF1…0xFE register can make the chip unreachable until a reset (IO 0xFF[7] `MAIN_RESET`
+  restores default addresses). A power cycle also resets them.
+
+## 20. Authentication (decompile of `_init_devices`, `ds28e01_*`, `xilinx_dna_*`)
+
+- The driver does **not** check the bitstream, and does **not** act on the authentication result either. `_init_devices`
+  reads the DS28E01 for the `MAGEWELL` tag at memory 0x18, runs the SHA-1 challenge, and feeds the stored secret to the
+  DNA block. The results (`ds28e01_is_auth_passed` = BAR0 block +0x2C, `xilinx_dna_is_auth_passed` = block +0x180 bit 1)
+  are read only inside these functions; no caller branches on them.
+- The SHA-1 engine and the comparison are **FPGA logic** (the host only writes the challenge words and the secret).
+  Enforcement, if any, therefore lives in the Magewell bitstream (what it does on failure is unknown: possibly degraded
+  or watermarked output). A custom bitstream is not checked by anything and needs none of it; a patched copy of the stock
+  bitstream keeps it working because the DS28E01 and the device DNA belong to this card.
+- Writing flash needs no authentication (doc 05 §3).

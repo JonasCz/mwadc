@@ -32,6 +32,9 @@ Ordered by how much they can change the plan. Update this file as answers come i
 | Q26 | Are the hidden KS properties usable from a non-elevated process on a second filter handle opened next to the SDK's? | Windows tooling works as designed | `mwadc probe` (doc 12 Phase 0) | open |
 | Q27 | Which RG10 bit field carries ADC0/1/2, and which channel ends up in Y16 when the input colour format is RGB? | channel mapping for export | one signal on one jack at a time, `mwadc analyze` | open |
 | Q28 | Does the host keep up with ~116 explicit-slot reads/s (720×480 at 40 MSPS); how many framestore slots? | gapless capture without a streaming redesign | `frames.csv` `read_us`/`gap_frames`, `framestore: N slots` in the log | open |
+| Q29 | Route E (doc 11 §19): does aliasing the EDID map onto the CP address (IO 0xFD / 0xFA) give plain read/write RAM at 0xB1…0xB9, and does the lib then reach LOCKING with the fake readbacks? | Donor-free, patch-free lock on stock Windows | `mwadc` I2C: move maps, write/read back EDID RAM at 0x44, check `MWGetInputSpecificStatus` / signal state, then start capture | open |
+| Q30 | Which address is free on the card's I2C bus for the relocated CP map (0x46?) and does any other chip NACK/ACK there? | Route E safety | probe all 8-bit addresses with a read before moving anything | open |
+| Q31 | What does the FPGA do when the DS28E01/DNA authentication fails (doc 11 §20)? | Whether a patched stock bitstream is usable | not needed unless the stock bitstream is patched | open |
 
 ## Assumptions currently taken as true (verify opportunistically)
 
