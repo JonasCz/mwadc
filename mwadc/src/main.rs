@@ -5,6 +5,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod adv7842;
+mod alias;
 mod analyze;
 mod bus;
 mod cli;

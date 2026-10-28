@@ -14,8 +14,13 @@ pub trait RegBus {
     fn bar0_write(&mut self, off: u32, val: u32) -> Result<()>;
 
     fn rd(&mut self, map: Map, reg: u8) -> Result<u8> {
+        self.rd_raw(map.addr(), reg)
+    }
+
+    /// Read one register at an arbitrary 8-bit address (maps that have been moved).
+    fn rd_raw(&mut self, dev8: u8, reg: u8) -> Result<u8> {
         let mut b = [0u8];
-        self.i2c_read(map.addr(), reg, &mut b)?;
+        self.i2c_read(dev8, reg, &mut b)?;
         Ok(b[0])
     }
 }

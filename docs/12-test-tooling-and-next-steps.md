@@ -113,6 +113,8 @@ mwadc -b 1 hdmi-donor --rate 40M
 | `status [--watch 0.5]` | Signal state plus lock-related registers (STDI DVALID, FCL, TMDS, CP free-run, capture control word, sync meter) |
 | `input <hdmi\|component\|cvbs\|yc> [--scan off]` | Select input via SDK |
 | `i2c read/write/dump` | Raw ADV7842 access (`i2c read cp 0xbf`, `i2c write cp 0xbf 0x01`) |
+| `i2c-scan [--range 0x40,0x7E]` | Read-only: which 8-bit I2C addresses answer (Q30, picks `--cp-new` for the map alias) |
+| `map-alias test\|lock\|reset` | Route E (doc 11 §19): move the CP map, put the EDID RAM on 0x44, fake the lock (Q29) |
 | `bar0 read/write/save/load` | Capture-block access; `save` writes a JSON "template" usable by `donor-free` |
 | `plan --width W --lines H 40M 64M …` | Free-run clock settings and their exact rates |
 | `raw [--clock freerun:720,480,40M]` | Apply only the raw recipe |
@@ -273,6 +275,43 @@ mwadc donor-free --synthesize --rate 40M --frames 16  (long shot, no recording a
   template of any other size is only valid if the driver was primed at that size since it loaded.
 - `--synthesize` reuses whatever the capture block holds and just sets the enable bit and a 720×480
   window; the control word format is unknown, so expect it to fail. It is cheap to try.
+
+### Phase 4b — route E: fake the lock by aliasing I2C maps (doc 11 §19, Q29/Q30)
+
+No donor and no driver patch. Component is selected, the raw recipe goes onto the real CP, the CP map is
+moved to another I2C address (IO 0xFD) and the EDID map, which is 256 bytes of RAM, is put on 0x44
+(IO 0xFA). The six CP registers the lib reads for its Component lock check (0xB1 0xB3 0xB4 0xB5 0xB8
+0xB9) then come from EDID RAM, where `mwadc` has written a stable "525-line (or `--lines`) progressive
+HS/VS signal" at the frame rate of the free-run plan.
+
+```
+mwadc i2c-scan                                  (read-only; which addresses are silent, i.e. usable for --cp-new)
+mwadc map-alias test [--cp-new 0x46] [--full]   (moves both maps, tests the EDID RAM, puts everything back)
+mwadc map-alias lock --rate 40M --width 720 --lines 480 --frames 64
+mwadc map-alias reset                           (if anything was left moved; only touches IO 0xFA / 0xFD)
+```
+
+- `i2c-scan` sends, per address, a start, the write address, sub-address 0, a restart and a read. If every
+  unknown address answers (this I2C path does not report NACKs) it says so, because silence is then no
+  evidence that an address is free; `map-alias test` still tells you whether the moved CP map follows.
+- `map-alias test` refuses to start if a map is not at its default address, saves both maps first, journals
+  every write, and always replays the journal at the end. Expected: the CP map reads the same at the new
+  address (status registers differ), the EDID map read at 0x44 equals the old EDID map, and the lib's
+  registers read back what was written (PASS line). Anything else is the answer to Q29 (it names the bytes).
+- `map-alias lock` runs, in order: select Component, scan off, the recipe on the real CP, alias, wait for
+  the driver. The 720×480 default is the geometry of a never-primed driver; other sizes make the
+  fake timing "UNSUPPORTED" until the tool sends a matching `MWSetCustomVideoTiming` (x=0, y=0,
+  cx=cxTotal=`--width`, cy=`--lines`), which it does itself from the sync info the driver reports.
+  Then it reports the control word (BAR0 0x2020, nonzero = writer running), the window registers, whether
+  the driver overwrote any recipe register in `--observe` seconds, and captures (`--frames 0` skips this).
+  The alias stays in place afterwards; undo with `mwadc restore <journal> --reselect component` or
+  `map-alias reset`.
+- Things to watch: the lib's writes to "CP" now land in EDID RAM (expected; `CH1_FR_LL` is ours); a state
+  that stays NONE although the fake registers read back right (the lib reads the CP elsewhere or caches);
+  UNSUPPORTED that does not clear (compare the printed sync info with the custom timing).
+- `--dry-run` is refused for `test` and `lock`: each step depends on reading back the previous write.
+- Not compile-checked on Windows by the author (no MSVC target on the development Mac): if `build.cmd`
+  fails, the new code is `mwadc/src/win/cmd/alias.rs`; the portable part (`alias.rs`) has unit tests.
 
 ### Phase 5 — VHS RF into vhs-decode
 

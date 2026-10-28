@@ -72,6 +72,17 @@ pub enum Cmd {
         #[command(subcommand)]
         op: I2cOp,
     },
+    /// Scan 8-bit I2C addresses for ones nothing answers on (Q30): reads register 0 of each
+    I2cScan {
+        /// FROM,TO (8-bit write addresses; even)
+        #[arg(long, default_value = "0x40,0x7E")]
+        range: String,
+    },
+    /// Fake the Component lock by moving ADV7842 I2C maps (docs/11 §19, Q29)
+    MapAlias {
+        #[command(subcommand)]
+        op: AliasOp,
+    },
     /// FPGA BAR0 register access via hidden KS property 0x40000006
     Bar0 {
         #[command(subcommand)]
@@ -140,6 +151,63 @@ pub enum I2cOp {
     },
     /// Dump whole maps (default io cp afe hdmi) to the session directory
     Dump { maps: Vec<String> },
+}
+
+#[derive(Subcommand)]
+pub enum AliasOp {
+    /// RAM test, no lock involved: move the CP map and the EDID map, test the EDID RAM at the
+    /// CP's old address, put both back
+    Test(AliasTestArgs),
+    /// Select Component, apply the raw recipe, alias the maps with fake STDI readbacks, wait for
+    /// the driver to lock and optionally capture. The alias stays in place afterwards
+    Lock(AliasLockArgs),
+    /// Put the CP and EDID maps back at their default addresses (IO 0xFD / 0xFA), nothing else
+    Reset,
+}
+
+#[derive(Args, Clone, Debug)]
+pub struct AliasTestArgs {
+    /// 8-bit address to move the CP map to; must not answer (checked first, see `i2c-scan`)
+    #[arg(long, default_value = "0x46", value_parser = parse_u8)]
+    pub cp_new: u8,
+    /// Also write a 0..255 ramp over the whole EDID map and read it back
+    #[arg(long)]
+    pub full: bool,
+    /// Go ahead even if something answers at --cp-new
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Args, Clone, Debug)]
+pub struct AliasLockArgs {
+    #[command(flatten)]
+    pub raw: RawOpts,
+    #[command(flatten)]
+    pub cap: CaptureOpts,
+    /// 8-bit address to move the CP map to; must not answer
+    #[arg(long, default_value = "0x46", value_parser = parse_u8)]
+    pub cp_new: u8,
+    /// Go ahead even if something answers at --cp-new
+    #[arg(long)]
+    pub force: bool,
+    /// Target sample rate (free-run: line = capture width)
+    #[arg(long, value_parser = parse_hz, default_value = "40M")]
+    pub rate: f64,
+    /// Samples per line = capture window width = PLL_DIV_RATIO
+    #[arg(long, default_value_t = 720)]
+    pub width: u16,
+    /// Lines per frame, for the real CP and for the fake STDI readback (2..=2048)
+    #[arg(long, default_value_t = 480)]
+    pub lines: u16,
+    /// Seconds to wait for the driver to lock
+    #[arg(long, default_value_t = 15.0)]
+    pub wait_lock: f64,
+    /// Do not send MWSetCustomVideoTiming when the fake signal is reported UNSUPPORTED
+    #[arg(long)]
+    pub no_custom_timing: bool,
+    /// Seconds to watch lock state and register persistence after locking
+    #[arg(long, default_value_t = 3.0)]
+    pub observe: f64,
 }
 
 #[derive(Subcommand)]

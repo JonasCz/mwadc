@@ -900,17 +900,18 @@ EDID = IO 0xFA). The IO map stays at 0x40 and is always reachable. The **EDID ma
 2. Configure the raw mode on the real CP (common register set of §7, free-run, `CH1_FR_LL`, line count 525).
 3. Move the CP map: IO 0xFD = a free 8-bit address (e.g. 0x46). Then move the EDID map onto the CP's old address:
    IO 0xFA = 0x44. (Order matters: never two maps on one address.)
-4. Write the fake readbacks into EDID RAM through 0x44, for example 525 lines, 60 Hz, progressive, HS/VS:
+4. Write the fake readbacks into EDID RAM through 0x44, for example 525 lines, 59.94 Hz, progressive, HS/VS
+   (`mwadc map-alias`, doc 12 Phase 4b, computes these from the frame rate of the free-run plan):
 
    | reg | value | meaning |
    |---|---|---|
    | 0xB1 | 0x80 | DVALID, progressive |
    | 0xB5 | 0xF9 | valid, both polarities set, sync type 1 |
-   | 0xB8, 0xB9 | 0x07, 0x48 | FCL = 1864 → 16.66 ms |
+   | 0xB8, 0xB9 | 0x07, 0x4A | FCL = 1866 → 16.68 ms (59.94 Hz) |
    | 0xB3 | 0x1A | VS lines = 3, frame lines high bits = 2 |
    | 0xB4 | 0x0C | frame lines = 0x20C + 1 = 525 |
 
-   The lib now reports a valid, stable 525-line 60 Hz Component signal. A 720×480p60 table entry matches by itself;
+   The lib now reports a valid, stable 525-line 59.94 Hz Component signal. A 720×480p60 table entry matches by itself;
    `MWSetCustomVideoTiming` with the reported `syncInfo` gives any other geometry (§7 route A step 4).
 5. The lib then runs `StartInput` as for route A and re-writes PLL_DIV (IO map, still real) from the custom timing's
    `cxTotal`. Its writes to "CP" (0x8F/0x90 free-run line length, 0xAB/0xAC, 0x91, 0xC3, 0xC8) land in EDID RAM, away

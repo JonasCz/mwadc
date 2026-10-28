@@ -22,6 +22,8 @@ use crate::session::{hexdump, Session};
 use crate::timing;
 use crate::{say, stopped};
 
+mod alias;
+
 pub fn dispatch(o: &DeviceOpts, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::List => list(o),
@@ -29,6 +31,12 @@ pub fn dispatch(o: &DeviceOpts, cmd: Cmd) -> Result<()> {
         Cmd::Status { watch } => status(o, watch),
         Cmd::Input { source, scan } => input(o, &source, scan),
         Cmd::I2c { op } => i2c(o, op),
+        Cmd::I2cScan { range } => alias::scan(o, &range),
+        Cmd::MapAlias { op } => match op {
+            AliasOp::Test(a) => alias::test(o, a),
+            AliasOp::Lock(a) => alias::lock(o, a),
+            AliasOp::Reset => alias::reset(o),
+        },
         Cmd::Bar0 { op } => bar0(o, op),
         Cmd::Raw(a) => raw(o, a),
         Cmd::HdmiDonor(a) => hdmi_donor(o, a),
