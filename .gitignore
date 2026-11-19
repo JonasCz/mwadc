@@ -1,5 +1,6 @@
 # Third-party vendor drops (SDKs, drivers, datasheets, binaries)
 /vendor/
+/usb-tb-blackmagic/vendor
 
 # Rust build output
 target/

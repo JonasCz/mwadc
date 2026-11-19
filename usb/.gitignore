@@ -1,0 +1,4 @@
+# Extracted vendor binaries (originals live in /vendor/ or were user-provided)
+/firmware/
+/driver/
+/USBCapture_firm_2607.zip
