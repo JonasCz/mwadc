@@ -110,10 +110,15 @@ the crystal buffer; see UG-214 §3.x power modes).
    (synthetic) back porch. With a continuous RF input the clamp loop would servo on random signal; use manual clamp values +
    `CLMP_FREEZE`. The analog coarse clamp's behaviour when frozen needs measurement (DC drift / clipping). The RF from a VCR
    head amp is AC-coupled and symmetric, so a midscale bias is what we want.
+   **Measured (doc 12 §4.5):** the digital clamp registers are irrelevant; the analog voltage clamp decides. Y/ADC0 gets a
+   bottom clamp (trough held ≈ 244 steps above the ADC floor, no artefacts, ≈ 780 steps usable); Pb/Pr get a mid-level clamp
+   that disturbs the signal. With the clamp off (IO 0x30 bit 7 = 0) every channel is clean and rests ≈ 22 % up its range
+   (≈ 444 steps symmetric swing).
 3. **Gain range.** `A_GAIN` etc. are 10-bit digital gains after the ADC; the analog gain is fixed-ish (AGC targets). VCR RF
    tap levels (tens to a few hundred mV p-p) may need the external amplifier the vhs-decode project already uses.
 4. **Bits.** All 12 bits per channel appear on P[35:0] in 36-bit mode. (The stock Magewell firmware only DMAs ≤10-bit
-   formats; a custom bitstream gets all 12.)
+   formats; a custom bitstream gets all 12.) Measured on the stock path: RG10 gives Y/ADC0 10 bits; Pb and Pr arrive with
+   2× scale and the lowest bit always 0 (9 bits), doc 12 §4.5.
 5. **I2C map addresses.** Verified from the Magewell lib's init table: it programs the ADI defaults (CP=0x44, SDP=0x90,
    AFE=0x4C, …), see doc 11 §3, which also lists every register the stock driver writes per input type.
 

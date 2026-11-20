@@ -61,3 +61,5 @@
 - "From disassembly": recovered from the closed `ProCaptureLib_64.lib` / `MWProCapture.sys`; offsets may be off by a
   base pointer; confirm on hardware.
 - "Speculation": marked inline.
+- "Measured" / "verified on hardware": from `mwadc` runs on two Pro Capture HDMI cards (2026-11-19); numbers and
+  conditions in doc 09 ("Hardware log") and doc 12 §4.5, captures and viewer in `captures/2026-11-19/`.

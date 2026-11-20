@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use crate::adv7842::{self, Aa, Clamp, Clock, Gain, Map, RawConfig};
+use crate::adv7842::{self, Aa, Clamp, Clock, Gain, Map, Offset, RawConfig};
 
 #[derive(Parser)]
 #[command(name = "mwadc", version, about = "Magewell Pro Capture HDMI raw-ADC probing tool (see docs/12)")]
@@ -151,6 +151,12 @@ pub enum I2cOp {
     },
     /// Dump whole maps (default io cp afe hdmi) to the session directory
     Dump { maps: Vec<String> },
+    /// Time N I2C writes of IO 0x30 (rewrites its current value, so nothing changes) and N device-time reads:
+    /// how fast and how regular a re-centring pulse can be issued
+    Bench {
+        #[arg(default_value_t = 500)]
+        count: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -161,8 +167,12 @@ pub enum AliasOp {
     /// Select Component, apply the raw recipe, alias the maps with fake STDI readbacks, wait for
     /// the driver to lock and optionally capture. The alias stays in place afterwards
     Lock(AliasLockArgs),
-    /// Put the CP and EDID maps back at their default addresses (IO 0xFD / 0xFA), nothing else
-    Reset,
+    /// Put the CP and EDID maps back at their default addresses (IO 0xFD / 0xFA)
+    Reset {
+        /// Also empty the driver's stored custom timing list (set by `lock --full-frame`)
+        #[arg(long)]
+        clear_timings: bool,
+    },
 }
 
 #[derive(Args, Clone, Debug)]
@@ -205,6 +215,14 @@ pub struct AliasLockArgs {
     /// Do not send MWSetCustomVideoTiming when the fake signal is reported UNSUPPORTED
     #[arg(long)]
     pub no_custom_timing: bool,
+    /// Send a custom timing x=0 y=0 cx=cxTotal=--width cy=--lines before the alias, so the driver's
+    /// window covers every sample of every line (its table mode for 480 lines starts at y=3 and loses 3 lines per frame)
+    #[arg(long)]
+    pub full_frame: bool,
+    /// Frame rate to put in the fake STDI readback instead of the real one (CH1_FCL is 13 bits, so
+    /// frames longer than 73 ms, e.g. 2048x2048 at 40 MSPS, need a faster fake rate such as 14)
+    #[arg(long)]
+    pub fake_hz: Option<f64>,
     /// Seconds to watch lock state and register persistence after locking
     #[arg(long, default_value_t = 3.0)]
     pub observe: f64,
@@ -271,6 +289,10 @@ pub struct RawOpts {
     /// CP digital gain: unity (0x100 = 1.0), keep, or A,B,C (10-bit)
     #[arg(long, default_value = "unity")]
     pub gain: String,
+    /// CP output offsets: mid (A=0x200, B=C=0x300: all channels near mid-scale), keep, or A,B,C (10-bit;
+    /// B/C are centred on 0x200)
+    #[arg(long, default_value = "mid")]
+    pub offset: String,
     /// Anti-alias filters on ADC0-2: off, on, keep
     #[arg(long, default_value = "off")]
     pub aa: String,
@@ -352,6 +374,11 @@ impl RawOpts {
                 "keep" => Gain::Keep,
                 x => Gain::Manual(triple(x, 0x3FF).context("--gain")?),
             },
+            offset: match self.offset.as_str() {
+                "mid" => Offset::Manual(adv7842::OFFSET_MID),
+                "keep" => Offset::Keep,
+                x => Offset::Manual(triple(x, 0x3FF).context("--offset")?),
+            },
             clock,
             anvc: match &self.anvc {
                 None => None,
@@ -388,6 +415,9 @@ pub struct CaptureOpts {
     /// Frames to capture
     #[arg(long, default_value_t = 32)]
     pub frames: u32,
+    /// Also record the card's analog audio input during the capture (audio.wav + audio.csv)
+    #[arg(long)]
+    pub audio: bool,
     /// Pixel format: rgb10 (3 ch x 10 bit), y16 (channel A), rgb24, bgra, grey ...
     #[arg(long, default_value = "rgb10")]
     pub format: String,

@@ -41,8 +41,12 @@ PI7C9X2G PCIe switch with its own EEPROM (irrelevant to this project).
 Driver-side input routing (verified, doc 11 §3): Component Y/Pb/Pr → Ain4/5/6 (sync from SYNC2), CVBS → Ain11,
 S-video Y/C → Ain10/Ain12. The ADV7842 → FPGA bus runs `OP_FORMAT_SEL=0x42` (36-bit 4:4:4 SDR, 12 bits/channel).
 
-Speculative / unverified: whether the HDMI card's PCB populates the ADV7842 analog input network identically to
-the AIO (owner reports analog connectors exist, so yes in practice); exact DRAM type (no MIG strings exposed).
+Verified on hardware (2026-11-19, two cards, product 0x104 rev A, firmware 0x10022): the Component inputs on the
+breakout are live (green = Ain4, blue = Ain5); on-board memory 256 MB (BAR0+0x28 = 0x10000000); reference clock
+187.5 MHz (BAR0+0x3C = 0x0B2D05E0); 8 framestore slots; core temperature ≈ 78–81 °C idle. The inputs behave as
+AC-coupled with a weak internal pull (clamp-off resting level, doc 12 §4.5).
+
+Still unverified: coupling-capacitor value and location (Q35); exact DRAM type (no MIG strings exposed).
 
 ## PCIe
 

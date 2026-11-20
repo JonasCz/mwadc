@@ -215,6 +215,7 @@ mod tests {
             aa: Aa::Keep,
             clamp: Clamp::Keep,
             gain: Gain::Keep,
+            offset: Offset::Keep,
             clock: Clock::FreeRun { pll_div: 720, fr_ll: 515, lines: 480 },
             anvc: None,
             voltage_clamp: None,

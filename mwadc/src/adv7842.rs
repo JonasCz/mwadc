@@ -177,6 +177,19 @@ pub enum Gain {
     Manual([u16; 3]),
 }
 
+/// CP output offsets (CP 0x77..0x7A). Measured on hardware: A is added as is (0 = none), B and C are
+/// centred on 0x200 (chroma-style). The block only takes effect when all four bytes are written in
+/// one transfer; a single-byte write to 0x77 is ignored.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub enum Offset {
+    Keep,
+    Manual([u16; 3]),
+}
+
+/// A = 0x200, B = C = 0x300: puts all three channels near mid-scale (code ~500) in graphics mode, so an
+/// AC-coupled signal swings both ways instead of being clipped at black (code 0).
+pub const OFFSET_MID: [u16; 3] = [0x200, 0x300, 0x300];
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub enum Aa {
     Keep,
@@ -207,6 +220,7 @@ pub struct RawConfig {
     pub aa: Aa,
     pub clamp: Clamp,
     pub gain: Gain,
+    pub offset: Offset,
     pub clock: Clock,
     /// Analog voltage clamp measurement window (UG-206 CP_ANVC_POS_START[12:0] /
     /// CP_ANVC_POS_DURATION[7:0], "New Clamping Scheme"); None = leave as is.
@@ -344,6 +358,12 @@ impl RawConfig {
                 format!("GAIN_MAN = AGC_MODE_MAN = 1, gain A/B/C = {a:#x}/{b:#x}/{c:#x} (0x100 = 1.0)"),
             ));
         }
+        if let Offset::Manual([a, b, c]) = self.offset {
+            v.push(step(
+                Op::Seq { map: Map::Cp, reg: 0x77, vals: offset_bytes(a, b, c) },
+                format!("CP offsets A/B/C = {a:#x}/{b:#x}/{c:#x} (written as one block, else not latched)"),
+            ));
+        }
         if let Some(on) = self.voltage_clamp {
             v.push(step(
                 Op::Rmw { map: Map::Io, reg: 0x30, mask: 0x80, val: if on { 0x80 } else { 0 } },
@@ -409,6 +429,16 @@ pub fn clamp_bytes(a: u16, b: u16, c: u16) -> Vec<u8> {
 pub fn gain_bytes(a: u16, b: u16, c: u16) -> Vec<u8> {
     vec![
         0x80 | 0x40 | ((a & 0x3F0) >> 4) as u8,
+        (((a & 0x00F) << 4) | ((b & 0x3C0) >> 6)) as u8,
+        (((b & 0x03F) << 2) | ((c & 0x300) >> 8)) as u8,
+        (c & 0x0FF) as u8,
+    ]
+}
+
+/// CP 0x77..0x7A, same packing as mainline `adv76xx_set_offset`; CP_PREC (0x77[7:6]) = 3 as the lib leaves it.
+pub fn offset_bytes(a: u16, b: u16, c: u16) -> Vec<u8> {
+    vec![
+        0xC0 | ((a & 0x3F0) >> 4) as u8,
         (((a & 0x00F) << 4) | ((b & 0x3C0) >> 6)) as u8,
         (((b & 0x03F) << 2) | ((c & 0x300) >> 8)) as u8,
         (c & 0x0FF) as u8,
@@ -496,6 +526,7 @@ mod tests {
             aa: Aa::Off,
             clamp: Clamp::Manual([0, 0, 0]),
             gain: Gain::Manual([0x100; 3]),
+            offset: Offset::Manual(OFFSET_MID),
             clock: Clock::FreeRun { pll_div: 720, fr_ll: 515, lines: 480 },
             anvc: Some((0x1ABC, 3)),
             voltage_clamp: Some(false),
@@ -515,6 +546,8 @@ mod tests {
         assert_eq!(find(Map::Cp, 0x90), Some(vec![0x03]));
         assert_eq!(find(Map::Cp, 0xAB), Some(vec![0x1E, 0x00]));
         assert_eq!(find(Map::Afe, 0x12), Some(vec![0x63]));
+        // the values that centred all three channels on the card
+        assert_eq!(find(Map::Cp, 0x77), Some(vec![0xE0, 0x0C, 0x03, 0x00]));
         assert_eq!(find(Map::Cp, 0xC6), Some(vec![0xBC]));
         assert_eq!(find(Map::Cp, 0xC7), Some(vec![3]));
         let rmw = |r: u8| {

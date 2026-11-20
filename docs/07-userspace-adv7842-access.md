@@ -54,8 +54,9 @@ the ALSB pin; Linux default 0x20 → 8-bit 0x40); all other maps are at addresse
 | 0xFE | VDP | 0x48 |
 
 **Verified from the lib's init table (`g_regItemsInit`, doc 11 §3): Magewell programs exactly the defaults above**, so
-UG-214's "Addr 44 (CP)" notation can be used directly with the ioctl. Reading IO 0xF1–0xFE back on hardware is still a
-cheap sanity check.
+UG-214's "Addr 44 (CP)" notation can be used directly with the ioctl. Confirmed on hardware (Windows hidden property
+0x40000005, 2026-11-19): 11/11 map addresses at the defaults, from a non-elevated process. This I2C path never reports a
+NACK (absent addresses read 0x00), and one write takes ≈ 317 µs (the FPGA's I2C master).
 
 ## 3. Proof-of-concept plan (stock bitstream, no flashing)
 

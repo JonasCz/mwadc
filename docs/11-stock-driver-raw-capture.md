@@ -11,7 +11,10 @@ below are the lib's own symbol names. Status labels: **verified** = read directl
 
 ## 1. Short answer
 
-**Probably yes, with limits. All of it needs a hardware test.**
+**Yes: verified on hardware 2026-11-19 (Windows, driver 1.3.0.4076).** Route E (§19) gives donor-free, patch-free,
+gapless 3 × 10-bit capture at 40 MSPS (up to 100 MSPS for three channels, 160 MSPS for one), frames up to 2048×2048.
+Results in doc 09 ("Hardware log") and doc 12 §4.5. The rest of this section is the pre-hardware analysis; the routes
+that need a donor or a patch (A, B, D) were not needed and not tested.
 
 - Data path: ADV7842 CP → 36-bit SDR bus → FPGA framestore (4 bytes per pixel, so very likely 10 bits per channel)
   → DMA through a 3×3 colour matrix and scaler. At native size with matching colour spaces, the matrix is identity
@@ -182,7 +185,8 @@ The V4L2 path always passes `show_status = true` (`v4l2.c`), so use the SDK or t
   - `MWFOURCC_RGB10` / `BGR10`: three channels, 10 bits each, 4 bytes per pixel.
   - `P210`: 10-bit Y plus 4:2:2 chroma (B/C subsampled, avoid).
 
-  Exact bit packing of `RG10` and `Y16` needs checking on hardware.
+  Packing measured on hardware: RG10 = 2:10:10:10 (bits 31:30 = 1, ADC0 in 10–19, ADC1 in 20–29, ADC2 in 0–9);
+  Y16 = ADC0, 10 bits MSB-aligned. Pb/Pr arrive with 2× scale and the LSB always 0 (doc 12 §4.5).
 - 12 → 10 bit: the ADV7842 sends 12 bits. The 4-byte framestore pixel and 10-bit-maximum output formats mean
   **10 bits per channel is the ceiling** of the stock firmware.
 
@@ -277,12 +281,12 @@ Choose the donor's line rate so cxTotal ≤ 2048 for gapless capture:
 | # | Item | Status |
 |---|---|---|
 | R1 | Does the FPGA sync meter see the free-running ADV7842 HS/VS (route A)? | untested, likely (it measures the ADV7842 output bus on this card) |
-| R2 | Does the input writer accept x=0, cx=cxTotal, y=0, cy=vtotal (gapless)? Granularity of x/cx? | untested; lib only checks `x+cx ≤ cxTotal` |
-| R3 | Framestore is 10 bits per channel (4 bytes/pixel inferred from pitch and output formats) | inferred |
-| R4 | Colour matrix is bit-exact identity for RGB→RGB / YUV→Y at full range | inferred; verify with a ramp (AFE test pattern or DC sweep) |
+| R2 | Does the input writer accept x=0, cx=cxTotal, y=0, cy=vtotal (gapless)? Granularity of x/cx? | **verified gapless** (route E + stored custom timing; 636, 720, 1408, 2048 wide); granularity not explored |
+| R3 | Framestore is 10 bits per channel (4 bytes/pixel inferred from pitch and output formats) | **verified** (RG10 2:10:10:10; Pb/Pr effectively 9 bits, doc 12 §4.5) |
+| R4 | Colour matrix is bit-exact identity for RGB→RGB / YUV→Y at full range | Y consistent with identity; Pb/Pr 2× and LSB lost (Q16, Q38) |
 | R5 | Frames must be read before the framestore wraps (`cMaxFrames` slots). Dropped frames show as gaps in `MWGetVideoFrameInfo` timestamps/IDs. | design |
 | R6 | Lib re-writes PLL/free-run registers on every sync-info change and on input change; input scan must stay off | verified |
-| R7 | Free-run clamp behaviour on continuous RF (doc 03 §5) | untested |
+| R7 | Free-run clamp behaviour on continuous RF (doc 03 §5) | **measured with kHz tones** (doc 12 §4.5): Y bottom clamp clean, Pb/Pr mid clamp disturbs, clamp off clean. RF/MHz untested (Q33) |
 | R8 | Route A patch must be redone for every driver version; the pattern search makes that mechanical | verified for 1.3.4458 |
 | R9 | CP 0xC3 / CP 0xC8 / AFE 0xC8 are registers the lib writes that UG-214 omits | resolved: CP 0xC8 = digital clamp window start (UG-206), CP 0xC3 = CP coast control (Linux/ADI recommendations), AFE 0xC8 = sampling phase (`DLL_PHASE`) |
 
@@ -861,7 +865,15 @@ signed — is outweighed by the flashing risk and the front-end mismatch, and it
 reversible input-list patch (trivial on Linux, no signing issue) or prime-and-hold (no modification, donor once per
 boot). Not recommended.
 
-## 19. Route E: fake the lock by aliasing an I2C map (no donor, no patch) — found in the decompile, untested
+## 19. Route E: fake the lock by aliasing an I2C map (no donor, no patch) — verified on hardware
+
+**Status (2026-11-19):** works as described, on driver 1.3.0.4076 under Windows, from a non-elevated process. EDID RAM at
+0x44 reads back the fake bytes; the driver goes to LOCKING within 0.1 s and the FPGA writer runs. Differences from the
+plan below: the lib first matches its own table timing (for 480 lines: 636×477 at y = 3) and rewrites PLL_DIV from that
+cxTotal. A gapless window needs a custom timing stored with `MWSetCustomVideoTimings`, followed by a brief blanking of
+the fake bytes so the lib re-detects (`mwadc map-alias lock --full-frame`). CH1_FCL has 13 bits, so frames longer than
+73 ms need a faster fake frame rate (`--fake-hz`); the FPGA follows the real syncs regardless. Free I2C addresses
+cannot be probed (no NACKs); 0x46 worked. Details: doc 09 hardware log, doc 12 Phase 4b.
 
 Prompted by the question "can we make the driver see a lock without a donor?". Sources: UG-214 §10.7 (sync routing) and
 §15.1 (I2C maps), re-decompiled `ProCaptureLib_64.lib` (Ghidra 12.2 in the OrbStack VM, `~/proj/out.c`).

@@ -21,7 +21,9 @@ as a raw multi-channel ADC streamer for [vhs-decode](https://github.com/oyvindln
 
 ## Status
 
-Research / planning, first hardware tests pending (tool in `mwadc/`, plan in doc 12). Nothing has been flashed yet. Two routes are documented: stock driver + firmware (doc 11, 10-bit,
+**Raw capture works on the stock driver and firmware (2026-11-19):** donor-free and patch-free via route E (doc 11 §19),
+gapless, 3 × 10 bit at 40 MSPS (up to 100 MSPS for three channels, 160 MSPS for one), frames up to 2048×2048, plus the
+card's line-in audio. Usable RF swing and the analog clamp: doc 12 §4.5; open items: doc 09. Nothing has been flashed. Two routes are documented: stock driver + firmware (doc 11, 10-bit,
 no FPGA work) and a custom bitstream (doc 08, full 12-bit, gapless). See `docs/09-open-questions.md` for what must be verified
 on real hardware first.
 
@@ -41,7 +43,8 @@ on real hardware first.
 | 10 | `10-references.md` | Source files, datasheets, external links |
 | 11 | `11-stock-driver-raw-capture.md` | Raw ADC capture through the *stock* driver/bitstream: lib internals, hidden paths, recipes, limits |
 | 12 | `12-test-tooling-and-next-steps.md` | `mwadc` test tool (Windows, Rust): bring-up and test plan, input characteristics, sample-rate choices, next steps |
-| — | `data/` | Parsed firmware layout for all 22 cards, extracted MultiBoot header |
+| — | `data/` | Parsed firmware layout for all 22 cards, extracted MultiBoot header, first raw-capture plot |
+| — | `../captures/` | Test captures: WAV + Audacity labels, README with findings, interactive viewer `clamp-scope.html` |
 
 `mwadc/` is the Windows hardware test tool (Rust; build with `mwadc\scripts\build.cmd`, see doc 12).
 

@@ -5,6 +5,10 @@ Sources: `ProCaptureForLinux_1.3.4458/src` (GPL shim: `sources/`, `public/`), cl
 cross-checks. Everything in §3 was recovered from disassembly of the closed lib — treat offsets as "very likely",
 not datasheet-grade, until confirmed by poking BAR0 on hardware.
 
+Confirmed on hardware via the Windows hidden property 0x40000006 (2026-11-19): +0x08 product id 0x104, +0x18 link status
+0x201, +0x28 memory size 0x10000000, +0x3C reference clock 0x0B2D05E0 (187.5 MHz), capture block +0x2020 control word
+(0 idle, 0x3 while the writer runs); the H/V window registers +0x2024..0x202C read 0 even while capturing.
+
 ## 1. Driver architecture
 
 ```

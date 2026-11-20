@@ -19,6 +19,11 @@ pub const NOTIFY_VIDEO_INPUT_SOURCE_CHANGE: u64 = 0x0004;
 pub const NOTIFY_INPUT_SPECIFIC_CHANGE: u64 = 0x0010;
 pub const NOTIFY_VIDEO_SIGNAL_CHANGE: u64 = 0x0020;
 pub const NOTIFY_VIDEO_FRAME_BUFFERED: u64 = 0x0400;
+pub const NOTIFY_AUDIO_SIGNAL_CHANGE: u64 = 0x0040;
+pub const NOTIFY_AUDIO_FRAME_BUFFERED: u64 = 0x1000;
+/// MWCAP_AUDIO_SAMPLES_PER_FRAME and MWCAP_AUDIO_MAX_NUM_CHANNELS; per sample: L0 L1 L2 L3 R0 R1 R2 R3.
+pub const AUDIO_SAMPLES_PER_FRAME: usize = 192;
+pub const AUDIO_CHANNELS: usize = 8;
 
 pub const COLOR_UNKNOWN: i32 = 0;
 pub const COLOR_RGB: i32 = 1;
@@ -242,6 +247,38 @@ pub struct CustomTiming {
     pub timing_settings: TimingSettings,
 }
 
+/// MWCAP_AUDIO_SIGNAL_STATUS (IEC60958 channel status = 24 bytes).
+#[repr(C, packed)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct AudioSignalStatus {
+    pub channel_valid: u16,
+    pub lpcm: u8,
+    pub bits_per_sample: u8,
+    pub sample_rate: u32,
+    pub channel_status_valid: u8,
+    pub channel_status: [u8; 24],
+}
+
+/// MWCAP_AUDIO_CAPTURE_FRAME: 32-bit samples, MSB-aligned.
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+pub struct AudioFrame {
+    pub frame_count: u32,
+    pub frame: u32,
+    pub sync_code: u32,
+    pub flags: u32,
+    pub timestamp: i64,
+    pub samples: [u32; AUDIO_SAMPLES_PER_FRAME * AUDIO_CHANNELS],
+}
+
+/// MWCAP_VIDEO_CUSTOM_TIMING_ARRAY (MWUSBCaptureExtension.h, pack 1): the driver's stored list.
+#[repr(C, packed)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct CustomTimingArray {
+    pub count: u8,
+    pub timings: [CustomTiming; 8],
+}
+
 #[repr(C, packed)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct BufferInfo {
@@ -291,6 +328,8 @@ const _: () = {
     assert!(std::mem::size_of::<BufferInfo>() == 13);
     assert!(std::mem::size_of::<FrameInfo>() == 64);
     assert!(std::mem::size_of::<CaptureStatus>() == 26);
+    assert!(std::mem::size_of::<AudioSignalStatus>() == 33);
+    assert!(std::mem::size_of::<AudioFrame>() == 24 + 192 * 8 * 4);
 };
 
 macro_rules! sdk_api {
@@ -339,7 +378,14 @@ sdk_api! {
     fn MWSetVideoSamplingPhaseAutoAdjust(HChannel, u8) -> i32;
     fn MWSetCustomVideoTiming(HChannel, *mut CustomTiming) -> i32;
     fn MWGetCustomVideoTimingsCount(HChannel, *mut u32) -> i32;
+    fn MWGetCustomVideoTimings(HChannel, *mut CustomTimingArray) -> i32;
+    fn MWSetCustomVideoTimings(HChannel, *mut CustomTimingArray) -> i32;
     fn MWGetTemperature(HChannel, *mut u32) -> i32;
+    fn MWGetAudioInputSource(HChannel, *mut u32) -> i32;
+    fn MWGetAudioSignalStatus(HChannel, *mut AudioSignalStatus) -> i32;
+    fn MWStartAudioCapture(HChannel) -> i32;
+    fn MWStopAudioCapture(HChannel) -> i32;
+    fn MWCaptureAudioFrame(HChannel, *mut AudioFrame) -> i32;
     fn MWRegisterNotify(HChannel, Handle, u64) -> u64;
     fn MWUnregisterNotify(HChannel, u64) -> i32;
     fn MWGetNotifyStatus(HChannel, u64, *mut u64) -> i32;
@@ -567,5 +613,19 @@ impl Channel {
     pub fn set_custom_timing(&self, t: &CustomTiming) -> Result<()> {
         let mut t = *t;
         check(unsafe { (api().MWSetCustomVideoTiming)(self.h, &mut t) }, "MWSetCustomVideoTiming")
+    }
+    /// The driver's stored custom timings (persistent; matched before the built-in table?).
+    pub fn custom_timings(&self) -> Result<Vec<CustomTiming>> {
+        let mut a = CustomTimingArray::default();
+        check(unsafe { (api().MWGetCustomVideoTimings)(self.h, &mut a) }, "MWGetCustomVideoTimings")?;
+        Ok(a.timings[..(a.count as usize).min(8)].to_vec())
+    }
+    pub fn set_custom_timings(&self, t: &[CustomTiming]) -> Result<()> {
+        if t.len() > 8 {
+            bail!("at most 8 custom timings");
+        }
+        let mut a = CustomTimingArray { count: t.len() as u8, ..Default::default() };
+        a.timings[..t.len()].copy_from_slice(t);
+        check(unsafe { (api().MWSetCustomVideoTimings)(self.h, &mut a) }, "MWSetCustomVideoTimings")
     }
 }

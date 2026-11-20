@@ -319,7 +319,9 @@ pub(super) fn lock(o: &DeviceOpts, a: AliasLockArgs) -> Result<()> {
 
     let plan = timing::plan_freerun(a.width, a.lines, a.rate)?;
     say!("clock plan: {}", plan.describe());
-    let fake = FakeSync::new(a.lines, plan.frame_rate_hz)?;
+    // The lib only uses the fake frame duration for timing matching; the FPGA writer follows the
+    // real CP syncs. CH1_FCL has 13 bits (>= 13.7 Hz), so slower real frames need --fake-hz.
+    let fake = FakeSync::new(a.lines, a.fake_hz.unwrap_or(plan.frame_rate_hz))?;
     say!("fake STDI readback: {:?}", fake.decoded()?);
 
     // 1. Component selected the normal way, so the lib runs its own _SetInputType on the real CP.
@@ -417,6 +419,71 @@ pub(super) fn lock(o: &DeviceOpts, a: AliasLockArgs) -> Result<()> {
     };
     say!("Q29 lock: the driver reports {}", describe_signal(&sig));
 
+    // 4b. Optional custom timing matching the fake signal, so the lib's window is the whole CP frame.
+    // The SDK refuses custom timings while there is no signal, so it is sent now, and the fake
+    // readback is blanked for a moment so the lib re-detects the signal and matches the new timing.
+    let mut sig = sig;
+    if a.full_frame {
+        let d = fake.decoded()?;
+        let ct = sdk::CustomTiming {
+            sync_info: sdk::SyncInfo {
+                sync_type: d.sync_type,
+                hs_polarity: d.hs_pol as u8,
+                vs_polarity: d.vs_pol as u8,
+                interlaced: d.interlaced as u8,
+                frame_duration: d.frame_duration,
+                vsync_line_count: d.vs_lines as u16,
+                frame_line_count: d.frame_lines,
+            },
+            timing_settings: sdk::TimingSettings {
+                aspect_x: 4,
+                aspect_y: 3,
+                x: 0,
+                y: 0,
+                cx: a.width,
+                cy: a.lines,
+                cx_total: a.width,
+                clamp_pos: 0,
+            },
+        };
+        let before = c.ch.custom_timings()?;
+        s.write_json("custom_timings_before.json", &format!("{before:?}"))?;
+        // Replace the stored list with ours (the driver had none here); the old list is saved above.
+        c.ch.set_custom_timings(&[ct])?;
+        if let Err(e) = c.ch.set_custom_timing(&ct) {
+            say!("  MWSetCustomVideoTiming: {e:#} (the list was set anyway)");
+        }
+        say!(
+            "sent custom timing for the fake signal: x=0 y=0 cx={0} cy={1} cxTotal={0} (stored timings now: {2})",
+            a.width,
+            a.lines,
+            c.ch.custom_timing_count().map(|n| n.to_string()).unwrap_or_else(|e| format!("? ({e:#})"))
+        );
+        c.journal.i2c_write(&mut c.ks, Map::Cp.addr(), 0xB1, &[0x00], false)?;
+        let t = Instant::now();
+        while c.ch.signal()?.state != 0 && t.elapsed().as_secs_f64() < 5.0 {
+            sleep(Duration::from_millis(50));
+        }
+        for (reg, val) in fake.regs()? {
+            c.journal.i2c_write(&mut c.ks, Map::Cp.addr(), reg, &[val], false)?;
+        }
+        let t = Instant::now();
+        loop {
+            let s2 = c.ch.signal()?;
+            if s2.state >= 2 {
+                sig = s2;
+                break;
+            }
+            if t.elapsed().as_secs_f64() > a.wait_lock {
+                bail!("no relock after the custom timing: {}", describe_signal(&s2));
+            }
+            sleep(Duration::from_millis(50));
+        }
+        say!("relocked with the custom timing: {}", describe_signal(&sig));
+    }
+
+
+
     // 5. Does the FPGA writer run, and do our settings on the real CP survive?
     let ctrl = c.ks.bar0_read(0x2020)?;
     say!("capture control word BAR0 0x2020 = {ctrl:#x} ({})", if ctrl != 0 { "FPGA input writer running" } else { "0: writer NOT running" });
@@ -440,7 +507,31 @@ pub(super) fn lock(o: &DeviceOpts, a: AliasLockArgs) -> Result<()> {
         say!("the raw recipe registers all kept their values for {:.1}s", a.observe);
     }
     snapshot(&mut c, &s, "locked")?;
+    // `snapshot` reads the CP at 0x44, which is EDID RAM now: also save the real CP.
+    let mut real_cp = [0u8; 256];
+    match c.ks.i2c_read(a.cp_new, 0, &mut real_cp) {
+        Ok(()) => {
+            s.write_bytes("locked/adv7842_cp_real.bin", &real_cp)?;
+            say!("  (locked/adv7842_cp.* is the EDID RAM at 0x44; the real CP at {:#04x} is in locked/adv7842_cp_real.bin)", a.cp_new);
+        }
+        Err(e) => say!("  reading the real CP at {:#04x} failed: {e:#}", a.cp_new),
+    }
     save_journal(&c, &s);
+
+    // The lib rewrites PLL_DIV (IO 0x16/0x17) from its own cxTotal on StartInput, so the sample
+    // rate is PLL_DIV x line rate with the driver's PLL_DIV, not the plan's.
+    let mut pll = [0u8; 2];
+    c.ks.i2c_read(Map::Io.addr(), 0x16, &mut pll)?;
+    let pll_div = (((pll[0] & 0x1F) as u16) << 8) | pll[1] as u16;
+    let rate = pll_div as f64 * plan.line_rate_hz;
+    if pll_div != plan.pll_div {
+        say!(
+            "the driver set PLL_DIV_RATIO = {pll_div} (plan {}): sample rate {:.6} MSPS, line {:.3} kHz",
+            plan.pll_div,
+            rate / 1e6,
+            plan.line_rate_hz / 1e3
+        );
+    }
 
     // 6. Capture. The journal is emptied meanwhile: the capture loop's register watchdog reads
     // journal entries at their original addresses, which the alias has made misleading.
@@ -452,11 +543,12 @@ pub(super) fn lock(o: &DeviceOpts, a: AliasLockArgs) -> Result<()> {
         let notes = vec![
             format!("map-alias lock, CP map at {:#04x}, EDID map at 0x44", a.cp_new),
             format!("clock plan {}", plan.describe()),
+            format!("PLL_DIV_RATIO read back after lock = {pll_div} -> {:.6} MSPS", rate / 1e6),
             format!("driver state {}", describe_signal(&sig)),
         ];
         let saved = std::mem::take(&mut c.journal);
-        let mut watch = Watch::new(None, None);
-        let r = run_capture(&mut c, &s, &a.cap, (w, h), Some(plan.sample_rate_hz), "map-alias", notes, &mut watch);
+        let mut watch = Watch::new(None, None).with_recenter(a.raw.recenter()?);
+        let r = run_capture(&mut c, &s, &a.cap, (w, h), Some(rate), "map-alias", notes, &mut watch);
         c.journal = saved;
         if let Err(e) = r {
             say!("!! capture failed: {e:#}");
@@ -470,8 +562,15 @@ pub(super) fn lock(o: &DeviceOpts, a: AliasLockArgs) -> Result<()> {
 
 // ---------------------------------------------------------------- map-alias reset
 
-pub(super) fn reset(o: &DeviceOpts) -> Result<()> {
+pub(super) fn reset(o: &DeviceOpts, clear_timings: bool) -> Result<()> {
     let mut c = Ctx::open(o)?;
+    let n = c.ch.custom_timing_count()?;
+    if clear_timings && !o.dry_run {
+        c.ch.set_custom_timings(&[])?;
+        say!("custom timings: {n} stored -> {}", c.ch.custom_timing_count()?);
+    } else if n > 0 {
+        say!("note: the driver has {n} stored custom timing(s); `--clear-timings` removes them");
+    }
     let t = io_map_table(&mut c.ks)?;
     say!("before: cp {:#04x}, edid {:#04x}", map_addr_now(&t, Map::Cp), map_addr_now(&t, Map::Edid));
     // EDID first, so the two maps are never on one address.

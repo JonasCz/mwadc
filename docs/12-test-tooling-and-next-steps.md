@@ -13,7 +13,8 @@ firmware**, whether raw ADC samples can be pulled out of the Pro Capture HDMI, i
 Nothing here flashes the card. All writes go to ADV7842 registers (volatile, reset by re-selecting the
 input or reloading the driver) or to the FPGA capture-block registers (volatile, card-local DDR only).
 
-Status: **written and type-checked for Windows on macOS; not yet run on hardware.**
+Status: **run on hardware 2026-11-19**: route E (Phase 4b) gives gapless donor-free capture at 40 MSPS; results and the
+working command line are in doc 09, "Hardware log 2026-11-19".
 
 ## 0. Next session with the card: checklist
 
@@ -125,6 +126,12 @@ mwadc -b 1 hdmi-donor --rate 40M
 | `restore <journal.json>` | Undo |
 | `analyze <session> [--tone 1M] [--export s16]` | Offline analysis/export |
 | `registry list/set` | Driver registry values (admin for `set`) |
+| `i2c bench [N]` | Time N I2C writes (IO 0x30, value unchanged) and device-time reads |
+| `map-alias reset --clear-timings` | Also empty the driver's stored custom-timing list |
+
+Added after the first hardware session: `--offset mid\|keep\|A,B,C` (CP output offsets, written as one block),
+`--full-frame` (store a custom timing so the window covers every sample; `map-alias lock`), `--fake-hz` (fake frame
+rate for frames longer than 73 ms), `--audio` (record the card's line-in next to any capture).
 
 Raw-recipe options shared by the experiments (defaults in brackets): `--adc0/1/2` [comp-y, comp-pb,
 comp-pr], `--clamp` [manual0 = digital fine clamp subtracts nothing], `--gain` [unity 0x100], `--aa`
@@ -342,7 +349,7 @@ like video inputs (75 Ω), so it is probably followed:
 | Input network (every Ain1–12, same circuit) | 24 Ω series, 51 Ω to ground (= 75 Ω termination), then 0.1 µF series coupling cap into the Ain pin | Jack impedance ≈ 75 Ω. A line-level audio output must drive 75 Ω; most can, at reduced level. A VCR RF test point should be buffered |
 | Divider | 51/(24+51) = 0.68 | Full scale at the jack ≈ 1.1 V / 0.68 ≈ **1.6 V p-p** |
 | ADC range at the pin | 1.1 V p-p around CML 0.91 V | |
-| Pin input impedance, clamps off | 10 MΩ (the only statement any ADI document makes about the input with clamps off) | No internal bias is documented: with the clamp off the pin probably floats (§4.2, §4.3) |
+| Pin input impedance, clamps off | 10 MΩ (the only statement any ADI document makes about the input with clamps off) | No internal bias is documented. Measured: the pin does not float but relaxes to a resting point ≈ 22 % up the ADC range (§4.5) |
 | Clamp level when locked | Y and PC-RGB: CML − 0.12 V; Pb/Pr: CML; CVBS: CML − 0.205 V | In graphics mode (our recipe) all three channels clamp at CML − 0.12 V, i.e. RF is centred ~11 % below mid-scale. In component mode Pb/Pr would clamp at mid-scale |
 | Clamp type | Component/graphics (CP): analog **voltage** clamp, automatic window; SD (SDP): **current** clamps (meant for noisy signals) | The voltage clamp is the main analog risk for RF/sine (doc 03 §5 item 2, Q2) |
 | Anti-alias filter | Internal, per ADC, programmable (AFE 0x05–0x07): pass bands < 17 / 42 / 92 / 146 MHz plus finer steps; the recipe turns it **off** | At 40 MSPS a VHS RF signal (≤ ~10 MHz) is fine without it; turn it on (`--aa on`, `--set afe:0x06/0x07`) if out-of-band noise aliases |
@@ -352,6 +359,9 @@ So: the three component jacks should be the best RF inputs (graphics-rated path,
 CVBS and S-video are the same pin network per ADI but may carry extra board filtering.
 
 ### 4.1 The analog clamp, explained
+
+> Written before the hardware tests. Measured behaviour (§4.5): Y has a bottom clamp that adds no artefacts; Pb/Pr
+> have a mid-level clamp that disturbs the signal continuously; neither acts as a timed per-line window.
 
 **What it is for.** Each input reaches the chip through a series capacitor (the 0.1 µF above). The
 capacitor blocks DC, so after it the chip no longer knows where the signal "sits"; the level drifts
@@ -604,6 +614,54 @@ window remains in every variant. How big it is depends on R_sw, which is unknown
 the stock board gives the per-line correction fraction and the glitch size, and from those follows the
 capacitor value needed. This breaks the "no hardware modification" rule of doc 01, so it is a fallback.
 
+**Update after the hardware tests (§4.5).** The input does not float: with the clamp off it relaxes (τ ≈ 25–30 s)
+to a resting point ≈ 22 % up the ADC range. If the coupling capacitor is the reference 0.1 µF, that time constant means
+the pin's internal pull is equivalent to ≈ 250 MΩ. That changes the case for the bias network:
+
+- **Why it is worth doing:** the resting point is what limits the clamp-off swing to ≈ 444 of 1024 steps per channel.
+  A bias to mid-scale moves it to ≈ 512, giving ≈ ±500 steps (the full range, ≈ 10 bits on Y) on every channel,
+  with the clamp off and no re-centring. This is the hardware fix for two full-range RF channels.
+- **Resistor value:** the bias only has to beat ≈ 250 MΩ, so **47–100 kΩ** is plenty (centring error < 0.05 %).
+  With 0.1 µF that is a 16–34 Hz high-pass and a 5–10 ms settling time, harmless for RF. A larger R also loads the
+  bias divider less, so one divider can feed all three inputs.
+- **Where the bias voltage comes from (on the card).** One resistor per input goes from the Ain side of its
+  coupling capacitor to a shared bias node at ≈ 0.91 V with a 10 µF capacitor to ground. No board rail is at 0.91 V,
+  so the node is made once:
+  1. **Half the ADV7842's 1.8 V analog supply (simplest):** 2 × 100 kΩ from AVDD to ground, tapped at an AVDD
+     decoupling capacitor next to the chip. 0.90 V, about 10 codes off-centre; the 10 µF gives a 0.5 s filter
+     against supply noise.
+  2. **Midpoint of REFP/REFN:** 2 × 220 kΩ between the ADC reference pins (at their decoupling capacitors). Tracks the
+     ADC's own mid-scale exactly; draws ≈ 1 µA from heavily decoupled pins, negligible at these values.
+
+  Avoid the FPGA's DDR termination/reference voltages (switching noise) and unfiltered digital rails; an external
+  source is blocked by the coupling capacitor anyway. Before soldering, measure AVDD, REFP and REFN on the powered card
+  (their average is the true target) and locate the coupling capacitors (Q35). Crosstalk through the shared node is
+  negligible: a signal on one pin moves the node by Z_C / 100 kΩ (10 µF: 16 Ω at 1 kHz, 0.016 Ω at 1 MHz), and that
+  ripple reaches another pin divided again by 16 Ω (the pin's AC source impedance) / 100 kΩ: about −150 dB at 1 kHz,
+  less at RF. Use a ceramic capacitor (low ESL); separate dividers per input are not needed.
+- **Signal integrity:** the resistor hangs on the chip side of the coupling capacitor, where the RF's source impedance
+  is ≈ 16 Ω; 100 kΩ in parallel changes nothing, and its thermal noise is shunted by the same 16 Ω. The added part
+  and pad add ≈ 1 pF, irrelevant at 10 MHz. Use a filtered rail (C_f) so rail noise does not leak in.
+- **Bias voltage:** the target is the ADC's mid-scale at the pin (CML ≈ 0.91 V per datasheet). Verify on the card:
+  measure CML (or the pin with the clamp on and Pb/Pr selected, which the mid-level clamp holds near mid) with a
+  high-impedance meter, or use a trimmer and centre the clamp-off resting level in a capture.
+- **Does it need a switch?** Not if the card is only used for RF capture with the clamp off. With the stock driver
+  (clamp on, normal video) the card keeps working as designed: Pb/Pr clamp to mid-scale, the same point the bias pulls
+  to, so nothing fights; on Y the bias pulls the clamped black level (≈ 0.12 V below mid) up by ≈ 0.8 mV per 64 µs
+  line (0.12 V × 64 µs / 10 ms), under one code, and the clamp resets it every line. HDMI, CVBS and S-video are not
+  touched when only the three Component inputs are modified. So probably no switch is needed at all. If one is wanted anyway, put an
+  analog switch (e.g. a TS5A3159-class part, or a jumper) in the bias branch, not in the signal path, so its
+  capacitance and on-resistance do not touch the RF. Control candidates on the stock card, all unverified:
+  - **ADV7842 HPA_A/HPA_B** (hot-plug assert outputs): on the ADV7604 family they are I2C-controllable
+    (`HPA_MANUAL`, `HPA_MAN_VALUE_x`). If Magewell drives the HDMI connector's HPD line (pin 19) from them, that pin
+    becomes an I2C-controlled logic output reachable from outside through an HDMI plug. Check by toggling the bits and
+    measuring HDMI pin 19.
+  - **ADV7842 INT1/INT2**: ADV7604-family parts can force an interrupt for test (`MPU_STIM_INTRQ`), which would make
+    INT a software-driven output. The pin is wired to the FPGA, so it is only reachable on the PCB.
+  - **FPGA pins** (LEDs, unused I/O): only with a custom bitstream (doc 08).
+- **Effort:** three resistors at the Ain side of the coupling capacitors, one divider plus filter capacitor. Reversible.
+  Still a board modification (doc 01), but now the measured motivation is clear.
+
 ### 4.4 Periodic re-centring during capture (clamp off, pulsed)
 
 Idea: keep the voltage clamp off, and only now and then (ideally in the VBI of the recorded video, which
@@ -657,6 +715,103 @@ to ADC1/ADC2/**ADC3**, all processed by the SD decoder and mixed by the fast-bla
 §6.9). The component/graphics path we capture from has only channels A/B/C = ADC0–2, so ADC3's
 samples never reach the raw output.
 
+### 4.5 Measured on hardware (2026-11-19): clamp behaviour, usable swing, two RF channels
+
+Measured with audio tones (1–15 kHz, Focusrite line out) on the Component jacks of two cards, single-tone sweeps
+with the clamp on and off (IO 0x30 bit 7 toggled live). Numbers in doc 09 ("Hardware log"), traces in
+`captures/2026-11-19/` (README, Audacity labels, interactive viewer). This replaces the predictions of §4.1–§4.4
+where they differ: the clamp is not a timed per-line window, and the input does not float towards a rail.
+
+**Terms.**
+
+- **Trough:** the lowest point of each wave cycle.
+- **ADC floor / top:** the lowest and highest input voltage the ADC can digitise; beyond them the waveform goes flat.
+  The ADC has 1024 steps (10 bits kept of 12) between floor and top.
+- **Output codes 0–1023 are a window** onto the ADC's steps, and the CP offset registers (CP 0x77–0x7A) slide that
+  window. With `mwadc`'s default `--offset mid` (A = 0x200, +512) the ADC floor of ADC0 lands at output code 226
+  (measured: a 1.0 FS tone with the clamp off goes flat exactly at 226). So the window currently shows the ADC from
+  its floor up to code 1023, about 800 of its 1024 steps, and the top ~226 are cut off. Offset A ≈ 0x11E would map
+  the ADC range onto 0–1023 exactly (register change, not yet done).
+- **Resting level:** where a clamp-off input settles. It relaxes exponentially (τ ≈ 25–30 s) to a fixed point and
+  stays there (measured over 7 min): Y ≈ 443–448 output codes on both cards, i.e. ≈ 222 steps above the ADC floor,
+  about 22 % of the way up the range, not the middle. The resting point is analog (where the coupling capacitor's
+  charge settles against the pin's internal leakage), so the digital offset cannot move it relative to the ADC range.
+
+**The clamp differs per channel** (graphics mode, `mwadc` recipe):
+
+| Channel | Clamp on | Clamp off |
+|---|---|---|
+| Y / ADC0 (Ain4, green) | Bottom ("sync-tip") clamp: every trough is held at ≈ 244 steps above the floor (output ≈ 470) and the wave hangs upward from it, so DC = trough + amplitude. Adds nothing measurable: >1 MHz residual, <20 kHz residual and per-line wander equal the clamp-off values at every level | Clean; settles to its resting level |
+| Pb, Pr / ADC1, ADC2 | Mid-level clamp that keeps pushing on the signal: per-line wander and glitch bursts (median 46 samples, up to 1400), growing with level from the smallest signal tested (2.3 → 19 codes rms per-line). Same with Y silent, so not crosstalk. Not repairable by interpolation | Clean; settles to its resting level (≈ 20 % up the range, board-dependent) |
+
+The clamp is one switch (IO 0x30 bit 7) for all channels: it cannot be on for Y and off for Pb/Pr.
+
+**Usable swing**, in ADC steps out of 1024:
+
+```
+ADC range (1024 steps):  floor ─────────────────────────────── top
+                         0     222                            1024
+
+clamp off, any channel:  │◄─222─►●◄─222─►│                          ● = resting level
+                         symmetric swing limited by the floor: ~444 steps
+
+clamp on, Y only:              244 ▲~~~~~~~~~~~~~~~~~~~~~~~~~▲ 1024
+                         trough held at 244, wave grows upward: ~780 steps
+```
+
+- Clamp off: an RF signal is symmetric around its resting point, which sits ≈ 222 steps above the floor, so the swing is
+  ±222 ≈ **444 steps (43 % of the range, ≈ 8.8 bits)**.
+- Clamp on, Y only: 1024 − 244 ≈ **780 steps (76 %, ≈ 9.6 bits)**. The ADC top has not been observed directly (the
+  Focusrite cannot drive that far); 1024 steps is the nominal span.
+
+**Pb and Pr are 9-bit in RG10.** Their lowest bit is always 0 and at gain 0x100 they have 2× scale: the window shows
+half of their ADC range at one output code per ADC step (offsets B/C move in 2-code steps). Gain 0x080 shows the whole
+range, but the low bit stays 0. For a clamp-off signal (≈ 440 steps) the 2× scale is the better choice: the signal fits
+in the half range and keeps full resolution. Y is the only channel with 10 bits over its whole range.
+
+**Two RF channels** (video + hi-fi audio, or S-video Y + C):
+
+| Setup | Channel 1 (Y) | Channel 2 (Pb or Pr) |
+|---|---|---|
+| Clamp on | ≈ 780 steps, clean | Mid-clamped but disturbed (glitches, line wander): **not usable** |
+| Clamp off | ≈ 444 steps, clean | ≈ 440 steps, clean |
+| Clamp off + short re-centring pulses in the VBI (§4.4) | pulses re-seat Y's trough (towards ≈ 780) | pulses pull Pb towards mid-scale (towards the full range); disturbance only inside the pulses |
+
+**Recommendation now:** clamp off, RF on Y and Pb (or Pr), ≈ 440 steps each (≈ 8.8 bits), no artefacts, no timing
+tricks. Later, for more range: VBI-timed re-centring (feasible: one I2C write 317 µs median / 740 µs p99, device clock
+readable in 6 µs, VBI ≈ 1.3–1.6 ms, capture latency predictable), or the bias network of §4.3, which gives both
+channels the full range with the clamp off.
+
+**Not yet verified:** the ADC top (shift the offset so the floor is at code 0, drive Y hotter); whether a large or
+MHz signal moves the resting level or interacts with Y's bottom clamp (all tests so far were kHz tones); the input
+bandwidth (§4.6).
+
+### 4.6 Input bandwidth: jack, breakout cable, card
+
+Signal path: RCA jack → breakout cable → HD15 (VGA-style) plug → card trace → ADI-style input network (series
+resistor, 75 Ω termination, coupling capacitor) → Ain pin → internal anti-alias filter (off in the recipe) → ADC.
+
+- **Connector and cable.** The same HD15 connector and breakout carry VGA/component video with pixel clocks of
+  100–200 MHz in their normal use. Short coax breakouts are flat far beyond VHS RF (≤ 10 MHz). If the breakout's
+  conductors are not individually shielded, crosstalk between two RF channels at MHz is the more likely limit than
+  bandwidth: measure it (signal on one jack, look for it on the other) before relying on two channels.
+- **Card.** The component inputs feed the graphics digitizer, which is rated to 170 MHz; component HD video
+  (1080i/720p, 74.25 MHz pixel clock, ~30 MHz luma bandwidth) must pass, so no low-pass near VHS RF frequencies is
+  expected on these three jacks. ADI's reference puts no filter on graphics inputs; their evaluation boards sometimes add
+  LC filters on the SD inputs (CVBS, S-video), so those jacks may roll off earlier.
+- **S-video and CVBS jacks.** They reach the same ADCs through the same mux (S-video Y → Ain10, C → Ain12,
+  CVBS → Ain11), so the chip can digitise them raw like the Component pins. Two differences: the board may filter
+  them (ADI's evaluation boards add LC low-passes on SD inputs; the idle pin sweep showed Ain10/Ain11 with a different
+  level and less noise than the open Component pins, std 0.6 vs 1.5 codes, which fits a filter or a different
+  network), and they are measured nowhere yet (Q11). For capturing S-video raw (Y + C for a software decoder), a
+  mini-DIN → 2 × RCA adapter into the Component Y and Pb jacks avoids both questions.
+- **ADV7842.** The internal anti-alias filters (AFE 0x05–0x07) are off in `mwadc`'s recipe; the lowest setting is
+  ~10–17 MHz and could be turned on against out-of-band noise.
+- **Measured so far:** nothing above ~1 MHz (the Focusrite's images at 96–400 kHz arrive at the expected levels).
+  A cheap bandwidth test without a generator: feed a fast logic edge (a Raspberry Pi or microcontroller GPIO through an
+  attenuator to ≈ 0.5 V) and measure the 10–90 % rise time; bandwidth ≈ 0.35 / t_rise. At 40 MSPS one sample is 25 ns,
+  so this resolves bandwidths up to ~10 MHz; use 100–160 MSPS (Y16) for more.
+
 ## 5. Sample-rate recommendations
 
 The sample clock is `PLL_DIV × 28.63636 MHz / CH1_FR_LL`, and gapless capture needs `PLL_DIV` = capture
@@ -700,27 +855,24 @@ RGB-in to Y16 is not known (it may be a matrix of all three); start with rgb10 a
 | continuity: k ≈ 0 inside frames, ≠ 0 at frame boundaries | per-frame gap (vertical blanking or slot hand-over) | V window registers, frame-rate check |
 | skipped frames (`gap_frames`) | host too slow for the frame rate | larger frames (wide donor), fewer channels, `--newest-only` only for diagnostics |
 | line-rate spurs / per-line DC steps on the sine | analog voltage clamp | `--voltage-clamp off` (§4.2), then AFE 0x01 bits, then §4.3 |
-| `frame DC` drifts with the clamp off | the input floats | `--recenter` (§4.4), `--current-clamp on`, or the §4.3 bias network |
+| `frame DC` drifts with the clamp off | the input relaxes to its resting point (τ ≈ 25–30 s, §4.5) | `--recenter` (§4.4), `--current-clamp on`, or the §4.3 bias network |
 
-## 7. Next steps (after the first hardware session)
+## 7. Next steps
 
-1. **Fill in doc 09** with the Phase 0–4 answers (Q3, Q14, Q15, Q16, Q19, Q20, Q22, Q23, Q24 and the new
-   ones below), and commit the useful `sessions/` logs (not the raw frames).
-2. **Analog clamp**: act on the Phase 3 results. Clamp off works and DC holds → make
-   `--voltage-clamp off` the recipe default. It drifts → choose by drift rate: slow → `--recenter`
-   every few seconds (optionally VBI-aligned later, with the decoder predicting field timing from the
-   stream); fast → the §4.3 bias network. The clamp can't be switched off → AFE 0x01 bits, `--anvc`, then the §4.3
-   capacitor change.
-3. **Streaming capture**: replace whole-frame files by a ring-buffered writer that emits per-channel
-   `.s16` (and optionally FLAC) directly, with the frame-boundary continuity check running live. Expose
-   the capture core as a library crate (`mwadc::capture`) for integration with the existing Rust code.
-4. **Audio**: add the analog line-in path (`MWSetAVInputSourceLink(FALSE)` + audio capture) for
-   hifi/linear audio alongside the RF.
-5. **12-bit experiment** (doc 11 §13) once the RG10 packing is known: `--set io:0x30=0x10/0x10` (only
-   bit 4; a plain `io:0x30=0x10` would also clear the clamp-enable bits 7 and 3) plus ×1/×0.25 gains on
-   two ADCs fed from the same signal.
-6. **Route A** (VGA patch, test-signing) only if donor-free with arbitrary geometry turns out to be
-   needed and prime-and-hold is not enough.
+Done in the 2026-11-19 sessions: doc 09 filled in; route E made gapless (`--full-frame`) and large (`--fake-hz`, up
+to 2048×2048); clamp behaviour and usable swing measured (§4.5); `--recenter` wired into `map-alias lock`; audio
+line-in (`--audio`); WAV/label export (`tools/raw2wav.py`).
+
+1. **Range:** set offset A ≈ 0x11E (ADC floor at code 0) and find the ADC top (Q32); then decide the default offsets.
+2. **Real RF:** capture VHS RF on Y and Pb with the clamp off, check the resting level and Y's bottom clamp with MHz
+   content (Q33), crosstalk between the jacks (Q36), and whether vhs-decode is happy with ≈ 8.8 bits (Q39).
+3. **Make the clamp-off recipe the default** for `map-alias lock` if step 2 confirms it, with 1408×2048 at 40.000 MSPS
+   as the default geometry.
+4. **Streaming capture:** replace whole-frame files by a ring-buffered writer that emits per-channel `.s16` (and
+   optionally FLAC) directly, with the continuity check running live. Expose the capture core as a library crate.
+5. **Per-ADC mux codes** (Q34), so any jack can go to any ADC.
+6. **Optional, more range:** VBI-timed re-centring (§4.4, timing measured in §4.5) or the bias network (§4.3, Q35).
+7. **Where Pb/Pr lose their LSB** (Q38); the 12-bit experiment (doc 11 §13) only after that and Q34.
 
 ### Open questions added by this stage (also in doc 09)
 

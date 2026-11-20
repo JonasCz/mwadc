@@ -36,6 +36,11 @@ gap-free streaming with **drop detection** (sequence numbers/CRC per block).
 - PCIe Gen2 x1 DMA with per-block sequence counter; host receives one flat stream per channel (or interleaved) that
   vhs-decode can read directly (8/16-bit PCM-style raw files, FLAC-able).
 
+**Stock-firmware reality (measured 2026-11-19, doc 12 §4.5):** 3 channels × 10-bit RG10, gapless at 40 MSPS (up to
+100 MSPS for 3 channels, 160 MSPS for one in Y16). Usable RF swing on an unmodified card: ≈ 780 of 1024 steps on Y
+with the clamp on (only one channel usable that way), or ≈ 444 steps on every channel with the clamp off (two or three
+RF channels, ≈ 8.8 bits). The §4.3 bias network would give the full range on all channels with the clamp off.
+
 ## Non-goals (for now)
 
 - USB-based solutions (documented separately in the original research; out of scope here).

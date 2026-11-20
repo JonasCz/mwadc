@@ -95,7 +95,8 @@ A DRAM framestore is **not** needed; leave the DRAM pins unconstrained.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | ADV7842 CP free-run does not pass live ADC data | project dead unless HS can be generated internally some other way | PoC with stock firmware (doc 07) **before** any FPGA work; fallback: the FPGA drives HS_IN1 (only if routed to the FPGA — check) or use SDP-locked LLC with CVBS… (no raw) |
-| Clamp/gain behaviour on RF | DC wander, clipping | manual clamp + freeze; characterise in PoC; external amp as vhs-decode already uses |
+| Clamp/gain behaviour on RF | DC wander, clipping | Measured with the stock firmware (doc 12 §4.5): the analog clamp is inside the ADV7842, so a custom bitstream does not change it. Clamp off is clean (≈ 444-step swing); the bias network of doc 12 §4.3 gives the full range |
+| Pb/Pr LSB loss | 9-bit channels | measured on the stock path (Q16); if it happens in the FPGA, a custom bitstream gets 12 bits on every channel (Q38) |
 | Wrong I/O standard / timing on the P-bus | garbage data | derive from stock bitstream IOB config; DLL phase sweep |
 | No JTAG access found | pin-map route 2 and brick recovery harder | route 3 + careful first flash with SPI write path included |
 | PCIe hard-block pinout guess | enumeration fails | volatile JTAG loads only until it works |

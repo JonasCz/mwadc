@@ -35,7 +35,7 @@ pub fn dispatch(o: &DeviceOpts, cmd: Cmd) -> Result<()> {
         Cmd::MapAlias { op } => match op {
             AliasOp::Test(a) => alias::test(o, a),
             AliasOp::Lock(a) => alias::lock(o, a),
-            AliasOp::Reset => alias::reset(o),
+            AliasOp::Reset { clear_timings } => alias::reset(o, clear_timings),
         },
         Cmd::Bar0 { op } => bar0(o, op),
         Cmd::Raw(a) => raw(o, a),
@@ -437,6 +437,30 @@ fn i2c(o: &DeviceOpts, op: I2cOp) -> Result<()> {
             let before = c.journal.i2c_write(&mut c.ks, dev, reg, &vals, o.dry_run)?;
             say!("{} {reg:#04x}: {before:02x?} -> {vals:02x?}", adv7842::dev_name(dev));
         }
+        I2cOp::Bench { count } => {
+            let v = c.ks.rd(Map::Io, 0x30)?;
+            let stats = |name: &str, mut t: Vec<f64>| {
+                t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let p = |q: f64| t[((t.len() - 1) as f64 * q) as usize];
+                say!("{name}: n {} min {:.1} median {:.1} p90 {:.1} p99 {:.1} max {:.1} us", t.len(), p(0.0), p(0.5), p(0.9), p(0.99), p(1.0));
+            };
+            let mut w = Vec::with_capacity(count);
+            let mut d = Vec::with_capacity(count);
+            let mut lag = Vec::with_capacity(count);
+            for _ in 0..count {
+                let t0 = std::time::Instant::now();
+                let dt0 = c.ch.device_time()?;
+                d.push(t0.elapsed().as_secs_f64() * 1e6);
+                let t1 = std::time::Instant::now();
+                c.ks.i2c_write(Map::Io.addr(), 0x30, &[v])?;
+                w.push(t1.elapsed().as_secs_f64() * 1e6);
+                let dt1 = c.ch.device_time()?;
+                lag.push((dt1 - dt0) as f64 / 10.0);
+            }
+            stats("I2C write IO 0x30 (one DeviceIoControl)", w);
+            stats("device-time read", d);
+            stats("device time from before the write to after it", lag);
+        }
         I2cOp::Dump { maps } => {
             let s = Session::create(&o.out_dir, "i2c-dump")?;
             let maps: Vec<Map> = if maps.is_empty() {
@@ -789,9 +813,25 @@ fn run_capture(
         mode: mode.into(),
         notes,
     };
+    let rec = if cap.audio { Some(super::audio::Recorder::start(c.ch.index, s.dir.clone())?) } else { None };
     let Ctx { ch, ks, journal, dry_run, .. } = c;
     let dry = *dry_run;
-    let sum = capture::run(ch, &spec, s, &mut |ch| watch.tick(ks, journal, dry, ch))?;
+    let sum = capture::run(ch, &spec, s, &mut |ch| watch.tick(ks, journal, dry, ch));
+    if let Some(r) = rec {
+        match r.stop() {
+            Ok(a) => say!(
+                "  audio: {} SDK frames at {} Hz ({:.2} s), {} missed, peak L/R {:#x}/{:#x} (32-bit, MSB-aligned)",
+                a.frames,
+                a.sample_rate,
+                a.frames as f64 * 192.0 / a.sample_rate as f64,
+                a.missed,
+                a.peak[0],
+                a.peak[1]
+            ),
+            Err(e) => say!("  audio failed: {e:#}"),
+        }
+    }
+    let sum = sum?;
     if watch.ctrl_rewrites > 0 {
         say!("  control word rewritten {} time(s) during capture", watch.ctrl_rewrites);
     }

@@ -1,0 +1,215 @@
+{
+ "clamp_on": {
+  "dc_first_last": [
+   [
+    638.7,
+    637.5
+   ],
+   [
+    481.5,
+    494.5
+   ],
+   [
+    509.4,
+    509.7
+   ]
+  ],
+  "drift_codes_per_s": [
+   0.21,
+   1.1,
+   0.05
+  ],
+  "ch2 Pb/blue 3.7k": {
+   "amp": 317.8,
+   "per_line_offset_rms": 16.95,
+   "line_to_line_step_rms": 3.57,
+   "sample_resid_rms": 24.78,
+   "clipped_frac": 0.0
+  },
+  "ch1 Y/green 1k": {
+   "amp": 160.2,
+   "per_line_offset_rms": 1.87,
+   "line_to_line_step_rms": 0.91,
+   "sample_resid_rms": 8.11,
+   "clipped_frac": 0.0
+  }
+ },
+ "clamp_off_drift": {
+  "dc_first_last": [
+   [
+    609.2,
+    553.4
+   ],
+   [
+    475.8,
+    436.7
+   ],
+   [
+    494.9,
+    467.8
+   ]
+  ],
+  "drift_codes_per_s": [
+   -5.63,
+   -3.95,
+   -2.71
+  ],
+  "ch2 Pb/blue 3.7k": {
+   "amp": 318.5,
+   "per_line_offset_rms": 1.17,
+   "line_to_line_step_rms": 1.64,
+   "sample_resid_rms": 15.59,
+   "clipped_frac": 0.0
+  },
+  "ch1 Y/green 1k": {
+   "amp": 160.0,
+   "per_line_offset_rms": 0.57,
+   "line_to_line_step_rms": 0.81,
+   "sample_resid_rms": 7.65,
+   "clipped_frac": 0.0
+  }
+ },
+ "recenter_2s_2ms": {
+  "dc_first_last": [
+   [
+    607.8,
+    581.6
+   ],
+   [
+    486.0,
+    475.6
+   ],
+   [
+    492.8,
+    466.0
+   ]
+  ],
+  "pulse_dc_jump": [
+   [
+    6.1,
+    6.1,
+    -0.7
+   ],
+   [
+    6.6,
+    -5.9,
+    0.4
+   ],
+   [
+    2.6,
+    24.0,
+    -5.3
+   ],
+   [
+    10.6,
+    7.6,
+    1.2
+   ]
+  ],
+  "drift_between_pulses_codes_per_s": [
+   -4.77,
+   -3.47,
+   -2.64
+  ],
+  "ch2 Pb/blue 3.7k": {
+   "amp": 318.7,
+   "per_line_offset_rms": 4.08,
+   "line_to_line_step_rms": 1.73,
+   "sample_resid_rms": 15.97,
+   "clipped_frac": 0.0,
+   "per_line_offset_rms_in_pulse": 5.46
+  },
+  "ch1 Y/green 1k": {
+   "amp": 159.8,
+   "per_line_offset_rms": 4.3,
+   "line_to_line_step_rms": 1.09,
+   "sample_resid_rms": 8.75,
+   "clipped_frac": 0.0,
+   "per_line_offset_rms_in_pulse": 3.11
+  }
+ },
+ "recenter_1s_20ms": {
+  "dc_first_last": [
+   [
+    607.8,
+    636.7
+   ],
+   [
+    454.1,
+    472.2
+   ],
+   [
+    495.0,
+    508.2
+   ]
+  ],
+  "pulse_dc_jump": [
+   [
+    32.0,
+    44.5,
+    8.1
+   ],
+   [
+    6.6,
+    -18.7,
+    14.2
+   ],
+   [
+    7.4,
+    9.1,
+    1.0
+   ],
+   [
+    2.4,
+    22.7,
+    -2.8
+   ],
+   [
+    7.5,
+    -12.7,
+    4.5
+   ],
+   [
+    4.5,
+    11.5,
+    0.8
+   ],
+   [
+    5.5,
+    -11.7,
+    7.3
+   ],
+   [
+    5.3,
+    17.8,
+    -1.6
+   ],
+   [
+    7.4,
+    -12.3,
+    6.5
+   ]
+  ],
+  "drift_between_pulses_codes_per_s": [
+   -0.36,
+   0.34,
+   -0.42
+  ],
+  "ch2 Pb/blue 3.7k": {
+   "amp": 318.7,
+   "per_line_offset_rms": 22.61,
+   "line_to_line_step_rms": 3.11,
+   "sample_resid_rms": 27.14,
+   "clipped_frac": 0.0,
+   "per_line_offset_rms_in_pulse": 16.56
+  },
+  "ch1 Y/green 1k": {
+   "amp": 160.4,
+   "per_line_offset_rms": 17.24,
+   "line_to_line_step_rms": 2.08,
+   "sample_resid_rms": 18.83,
+   "clipped_frac": 0.0,
+   "per_line_offset_rms_in_pulse": 11.54
+  }
+ }
+}
