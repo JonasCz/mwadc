@@ -6,7 +6,7 @@
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use anyhow::{anyhow, bail, Context, Result};
 
@@ -333,8 +333,22 @@ pub fn cstr(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..end]).into_owned()
 }
 
-/// `MWCaptureInitInstance` / `MWCaptureExitInstance` pair.
+/// `MWCaptureInitInstance` / `MWCaptureExitInstance` pair. Use `instance()` to share one per process.
 pub struct Instance;
+
+static SHARED: OnceLock<Mutex<Weak<Instance>>> = OnceLock::new();
+
+/// The process-wide SDK instance (initialised on first use, released when the last user drops it).
+pub fn instance(dll: Option<&Path>) -> Result<Arc<Instance>> {
+    let m = SHARED.get_or_init(|| Mutex::new(Weak::new()));
+    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = g.upgrade() {
+        return Ok(i);
+    }
+    let i = Arc::new(Instance::init(dll)?);
+    *g = Arc::downgrade(&i);
+    Ok(i)
+}
 
 impl Instance {
     pub fn init(dll: Option<&Path>) -> Result<Instance> {
@@ -386,6 +400,11 @@ pub struct Channel {
     pub index: i32,
     pub path: Vec<u16>,
 }
+
+// The SDK's channel handle may be used from several threads (the lib serialises internally;
+// mwadc only issues capture calls from its DMA thread and status reads elsewhere).
+unsafe impl Send for Channel {}
+unsafe impl Sync for Channel {}
 
 impl Drop for Channel {
     fn drop(&mut self) {

@@ -3,7 +3,7 @@
 use anyhow::{bail, Result};
 
 use crate::adv7842::{Map, Op, Step};
-use crate::say;
+use crate::log::{line, Level};
 
 pub trait RegBus {
     fn i2c_read(&mut self, dev8: u8, reg: u8, buf: &mut [u8]) -> Result<()>;
@@ -47,26 +47,27 @@ pub fn bar0_check(off: u32) -> Result<()> {
     }
 }
 
-/// Apply a recipe, logging each register's old and new value.
-pub fn apply(bus: &mut dyn RegBus, steps: &[Step]) -> Result<()> {
+/// Apply a recipe, logging each register's old and new value at `level`.
+pub fn apply(bus: &mut dyn RegBus, steps: &[Step], level: Level) -> Result<()> {
+    let say = |s: String| line(level, &s);
     for s in steps {
         match &s.op {
             Op::Write { map, reg, val } => {
                 let before = bus.rd(*map, *reg)?;
                 bus.i2c_write(map.addr(), *reg, &[*val])?;
-                say!("  {:<4} {:#04x}: {:#04x} -> {:#04x}  {}", map.name(), reg, before, val, s.why);
+                say(format!("  {:<4} {:#04x}: {:#04x} -> {:#04x}  {}", map.name(), reg, before, val, s.why));
             }
             Op::Rmw { map, reg, mask, val } => {
                 let cur = bus.rd(*map, *reg)?;
                 let new = (cur & !mask) | (val & mask);
                 bus.i2c_write(map.addr(), *reg, &[new])?;
-                say!("  {:<4} {:#04x}: {:#04x} -> {:#04x}  {}", map.name(), reg, cur, new, s.why);
+                say(format!("  {:<4} {:#04x}: {:#04x} -> {:#04x}  {}", map.name(), reg, cur, new, s.why));
             }
             Op::Seq { map, reg, vals } => {
                 let mut before = vec![0u8; vals.len()];
                 bus.i2c_read(map.addr(), *reg, &mut before)?;
                 bus.i2c_write(map.addr(), *reg, vals)?;
-                say!("  {:<4} {:#04x}..: {:02x?} -> {:02x?}  {}", map.name(), reg, before, vals, s.why);
+                say(format!("  {:<4} {:#04x}..: {:02x?} -> {:02x?}  {}", map.name(), reg, before, vals, s.why));
             }
         }
     }
@@ -76,7 +77,7 @@ pub fn apply(bus: &mut dyn RegBus, steps: &[Step]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adv7842::Recipe;
+    use crate::adv7842::{FrontEnd, Recipe};
     use std::collections::HashMap;
 
     #[derive(Default)]
@@ -108,8 +109,8 @@ mod tests {
         bus.i2c.insert((0x44, 0xBF), 0xF4);
         bus.i2c.insert((0x40, 0x05), 0x28);
         bus.i2c.insert((0x40, 0x30), 0x88);
-        let r = Recipe { adc: [4, 5, 6], pll_div: 1936, fr_ll: 1386, lines: 2048, clamp: false, extra: vec![] };
-        apply(&mut bus, &r.steps()).unwrap();
+        let r = Recipe { adc: [4, 5, 6], pll_div: 1936, fr_ll: 1386, lines: 2048, fe: FrontEnd::default(), extra: vec![] };
+        apply(&mut bus, &r.steps(), Level::Debug).unwrap();
         assert_eq!(bus.i2c[&(0x44, 0xBF)], 0xF1, "RMW keeps the upper bits");
         assert_eq!(bus.i2c[&(0x40, 0x05)], 0x20);
         assert_eq!(bus.i2c[&(0x40, 0x30)], 0x08, "clamp off clears only bit 7");

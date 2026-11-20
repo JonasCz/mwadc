@@ -85,6 +85,10 @@ run, each clamp-off capture starts at the clamped level and needs 1–2 minutes 
 
 ## 4. Terms and usable swing
 
+Output-code numbers in this doc use the recipe of 2026-11-19 (offsets A 0x200, B/C 0x300, ×0.72 CP pre-gain). Since
+`mwadc` 0.2 the pre-gain is bypassed and the default offsets map each ADC's full range onto ≈ 0..1022 (doc 14 §5); ADC
+steps and swings below are unchanged.
+
 - **ADC floor / top:** the lowest and highest input voltage the ADC can digitise (1024 steps apart, 10 bits kept).
 - **Output codes 0–1023 are a window** onto those steps, slid by the CP offsets. With the default offsets ADC0's floor
   is at output code 226 (a loud tone with the clamp off goes flat exactly there), so the window shows the ADC from its

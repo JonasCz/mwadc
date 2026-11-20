@@ -5,6 +5,15 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::parse::RegWrite;
+
+/// Where the real CP map goes while the EDID RAM stands in for it at 0x44 (no NACKs on this bus,
+/// so free addresses cannot be probed; 0x46 is no ADV7842 default and worked on the cards).
+pub const CP_MOVED: u8 = 0x46;
+/// IO-map registers holding the EDID and CP map addresses.
+pub const IO_EDID_ADDR: u8 = 0xFA;
+pub const IO_CP_ADDR: u8 = 0xFD;
+
 /// ADV7842 I2C maps, at the 8-bit addresses the Magewell lib programs (ADI defaults).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Map {
@@ -20,6 +29,8 @@ pub enum Map {
     Edid,
     Hdmi,
     Vdp,
+    /// The real CP map at its capture-time address (`CP_MOVED`), while the EDID RAM stands in at 0x44.
+    CpMoved,
 }
 
 impl Map {
@@ -53,6 +64,7 @@ impl Map {
             Map::Edid => 0x6C,
             Map::Hdmi => 0x68,
             Map::Vdp => 0x48,
+            Map::CpMoved => CP_MOVED,
         }
     }
 
@@ -70,13 +82,14 @@ impl Map {
             Map::Edid => "edid",
             Map::Hdmi => "hdmi",
             Map::Vdp => "vdp",
+            Map::CpMoved => "cp@moved",
         }
     }
 
     /// IO-map register holding this map's programmed address (doc 07 §2).
     pub fn io_addr_reg(self) -> Option<u8> {
         match self {
-            Map::Io => None,
+            Map::Io | Map::CpMoved => None,
             Map::Sdp => Some(0xF1),
             Map::SdpIo => Some(0xF2),
             Map::Avlink => Some(0xF3),
@@ -102,7 +115,7 @@ pub fn parse_dev(s: &str) -> Result<u8> {
     if let Some(m) = Map::ALL.into_iter().find(|m| m.name() == l) {
         return Ok(m.addr());
     }
-    crate::cli::parse_u8(s).with_context(|| format!("unknown I2C map/address '{s}'"))
+    crate::parse::parse_u8(s).with_context(|| format!("unknown I2C map/address '{s}'"))
 }
 
 pub fn dev_name(dev8: u8) -> String {
@@ -170,9 +183,95 @@ fn step(op: Op, why: impl Into<String>) -> Step {
     Step { op, why: why.into() }
 }
 
-/// CP offsets A = 0x200, B = C = 0x300: all three channels near mid-scale. A adds as is; B and C are
-/// centred on 0x200 and move in 2-code steps (measured).
-pub const OFFSET_MID: [u16; 3] = [0x200, 0x300, 0x300];
+/// Measured data path with the CP pre-gain bypassed (docs/14 §1): with `x = adc10 − Z_CODE`
+/// (ADC floor at x = −398, top at +624, same on A/B/C) and G = gain/256,
+///   A:   out = clamp(OFF_A + G·x, 0, 1023)
+///   B/C: out = clamp(2·(OFF_BC + G·x) − 1024, 0, 1022)   (even codes only)
+/// The gain acts on 12-bit data before the 12→10-bit cut, so G > 1 is real resolution.
+pub const Z_CODE: f64 = 398.0;
+pub const X_FLOOR: f64 = -398.0;
+pub const X_TOP: f64 = 624.0;
+
+/// Default levels: the whole ADC range of every channel onto ≈ 0..1022 (gain A 1.0, B/C 0.5 so B/C
+/// have A's scale; offsets put the floor at code 0). Measured on the card (docs/14).
+pub const GAIN_DEFAULT: [u16; 3] = [0x100, 0x080, 0x080];
+pub const OFFSET_DEFAULT: [u16; 3] = [0x18F, 0x2C8, 0x2C8];
+
+/// AFE 0x0C[4:0]: undocumented analog gain (≈ binary weighted, sensitivity ≈ 0.531 + 0.0151·code).
+/// 0x1F = ADI default ("normal"); 0x00 ≈ 1.9× wider input range ("wide"), at ≈ 1.7× more input-referred noise.
+pub const AFE_GAIN_NORMAL: u8 = 0x1F;
+pub const AFE_GAIN_WIDE: u8 = 0x00;
+
+pub fn afe_gain_sensitivity(code: u8) -> f64 {
+    0.531 + 0.0151 * (code & 0x1F) as f64
+}
+
+/// Analog front end and CP level settings: everything that may also change while the card is
+/// capturing (CP writes then go to the moved CP map, see `FrontEnd::steps`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrontEnd {
+    /// IO 0x30 bit 7 (VOLTAGE_CLAMP_EN; ADV7604 name, confirmed on the ADV7842 by measurement). One bit for all ADCs.
+    pub clamp: bool,
+    /// AA_FILTER_EN0..2 (AFE 0x05[2:0]).
+    pub aa_enable: [bool; 3],
+    /// Anti-alias response 0..15 = AA_FILT_HIGH_BW[1:0] * 4 + AA_FILT_PROG_BW[1:0] (UG-214 Table 10),
+    /// shared by all ADCs. See `AA_FC_MHZ`.
+    pub aa_bw: u8,
+    /// CP manual gain A/B/C (ADC0/1/2), 2.8 fixed point: 0x100 = 1.0, max 0x3FF.
+    pub gain: [u16; 3],
+    /// CP offset A/B/C (ADC0/1/2), 10 bits.
+    pub offset: [u16; 3],
+    /// AFE 0x0C[4:0] analog gain (`AFE_GAIN_NORMAL` / `AFE_GAIN_WIDE`), shared by all ADCs.
+    pub afe_gain: u8,
+}
+
+/// -3 dB corner of each anti-alias response index (UG-214 Table 10), MHz.
+pub const AA_FC_MHZ: [u16; 16] = [10, 12, 14, 16, 27, 32, 36, 41, 59, 69, 80, 91, 95, 109, 126, 145];
+
+/// Response index with the lowest corner at or above `mhz` (the widest when none is).
+pub fn aa_index_for_mhz(mhz: f64) -> u8 {
+    AA_FC_MHZ.iter().position(|&f| f as f64 >= mhz).unwrap_or(15) as u8
+}
+
+pub const GAIN_UNITY: u16 = 0x100;
+pub const GAIN_MAX: u16 = 0x3FF;
+
+impl Default for FrontEnd {
+    fn default() -> Self {
+        FrontEnd { clamp: false, aa_enable: [false; 3], aa_bw: 15, gain: GAIN_DEFAULT, offset: OFFSET_DEFAULT, afe_gain: AFE_GAIN_NORMAL }
+    }
+}
+
+impl FrontEnd {
+    /// Register steps for these settings, for the CP map at `cp` (the default `Map::Cp` before the
+    /// alias; `Map::CpMoved` while capturing).
+    pub fn steps(&self, cp: Map) -> Vec<Step> {
+        let mut v = Vec::new();
+        let en = (self.aa_enable[0] as u8) | (self.aa_enable[1] as u8) << 1 | (self.aa_enable[2] as u8) << 2;
+        let bw = self.aa_bw & 0x0F;
+        let (high, prog) = (bw >> 2, bw & 3);
+        v.push(step(Op::Rmw { map: Map::Afe, reg: 0x05, mask: 0x07, val: en }, format!("anti-alias filters ADC0-2: {:03b} (bit 0 = ADC0)", en)));
+        v.push(step(Op::Rmw { map: Map::Afe, reg: 0x06, mask: 0x20, val: (high >> 1) << 5 }, "AA_FILT_HIGH_BW[1]"));
+        v.push(step(
+            Op::Rmw { map: Map::Afe, reg: 0x07, mask: 0xE0, val: ((high & 1) << 7) | (prog << 5) },
+            format!("AA_FILT_HIGH_BW[0], AA_FILT_PROG_BW = {prog}: response {}_{} ({} MHz)", high, prog, AA_FC_MHZ[bw as usize]),
+        ));
+        v.push(step(
+            Op::Rmw { map: Map::Afe, reg: 0x0C, mask: 0x1F, val: self.afe_gain & 0x1F },
+            format!("analog gain (undocumented AFE 0x0C[4:0]) {:#04x}: sensitivity {:.3}", self.afe_gain & 0x1F, afe_gain_sensitivity(self.afe_gain)),
+        ));
+        // Gain and offset values latch on their second byte; one block write keeps the three in step.
+        let [ga, gb, gc] = self.gain.map(|g| g.min(GAIN_MAX));
+        v.push(step(Op::Seq { map: cp, reg: 0x73, vals: gain_bytes(ga, gb, gc) }, format!("manual gain A/B/C {:.3}/{:.3}/{:.3}", ga as f64 / 256.0, gb as f64 / 256.0, gc as f64 / 256.0)));
+        let [oa, ob, oc] = self.offset.map(|o| o & 0x3FF);
+        v.push(step(Op::Seq { map: cp, reg: 0x77, vals: offset_bytes(oa, ob, oc) }, format!("CP offsets A/B/C {oa:#x}/{ob:#x}/{oc:#x}")));
+        v.push(step(
+            Op::Rmw { map: Map::Io, reg: 0x30, mask: 0x80, val: if self.clamp { 0x80 } else { 0 } },
+            format!("analog voltage clamp {}", if self.clamp { "on" } else { "off" }),
+        ));
+        v
+    }
+}
 
 /// The raw-capture recipe (applied while the CP map is still at its default address).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -183,10 +282,9 @@ pub struct Recipe {
     pub pll_div: u16,
     pub fr_ll: u16,
     pub lines: u16,
-    /// IO 0x30 bit 7 (VOLTAGE_CLAMP_EN; ADV7604 name, confirmed on the ADV7842 by measurement).
-    pub clamp: bool,
-    /// User writes `(map, reg, val, mask)`; mask 0xFF = whole register.
-    pub extra: Vec<(Map, u8, u8, u8)>,
+    pub fe: FrontEnd,
+    /// User register writes, applied last.
+    pub extra: Vec<RegWrite>,
 }
 
 impl Recipe {
@@ -209,10 +307,11 @@ impl Recipe {
         v.push(step(Op::Write { map: Map::Io, reg: 0x01, val: 0x82 }, "ADC_HDMI_SIMULT_MODE = 1, PRIM_MODE = 2 (graphics on the ADCs)"));
         // ADI "Register Settings Recommendations", digitizer block (as mainline adv7842.c).
         for (map, reg, val, why) in [
-            (Map::Afe, 0x0C, 0x1F, "ADI recommended (digitizer): ADC range"),
-            (Map::Afe, 0x12, 0x63, "ADI recommended (digitizer): noise shaping"),
-            (Map::Cp, 0x3E, 0x04, "ADI recommended (graphics): CP core pre-gain"),
-            (Map::Cp, 0x40, 0x5C, "ADI recommended (graphics): CP core pre-gain"),
+            // Bits 6:5 = 1 is needed for 12-bit ADC data; bit 7 adds noise (docs/14 §3).
+            (Map::Afe, 0x12, 0x63, "ADI recommended (digitizer): 12-bit ADC data, low noise"),
+            // The graphics pre-gain (0x3E[2] with 0x40 = 0x5C, ×0.72) is purely digital and only shrinks the
+            // ADC range to 734 codes; bypass it (ADI's own sheet also lists 44 3E 00). docs/14 §3.
+            (Map::Cp, 0x3E, 0x00, "CP core pre-gain bypassed (gain = manual gain only)"),
             (Map::Cp, 0xC3, 0x39, "ADI recommended (graphics): CP coast control"),
         ] {
             v.push(step(Op::Write { map, reg, val }, why));
@@ -237,20 +336,20 @@ impl Recipe {
         v.push(step(Op::Write { map: Map::Io, reg: 0x02, val: 0x12 }, "RGB full range in, RGB out (CSC pass-through)"));
         v.push(step(Op::Rmw { map: Map::Io, reg: 0x05, mask: 0x08, val: 0x00 }, "DATA_BLANK_EN = 0 (real samples during blanking)"));
         v.push(step(Op::Rmw { map: Map::Cp, reg: 0xBD, mask: 0x10, val: 0x10 }, "DPP_BYPASS_EN = 1"));
-        v.push(step(Op::Rmw { map: Map::Afe, reg: 0x05, mask: 0x07, val: 0x00 }, "anti-alias filters ADC0-2 off"));
         v.push(step(Op::Seq { map: Map::Cp, reg: 0x6C, vals: vec![0xE0, 0, 0, 0, 0] }, "digital fine clamp manual, 0 subtracted"));
-        v.push(step(Op::Seq { map: Map::Cp, reg: 0x73, vals: gain_bytes(0x100, 0x100, 0x100) }, "manual gain 1.0 on A/B/C"));
-        let [oa, ob, oc] = OFFSET_MID;
-        v.push(step(Op::Seq { map: Map::Cp, reg: 0x77, vals: offset_bytes(oa, ob, oc) }, "CP offsets: channels near mid-scale"));
-        v.push(step(
-            Op::Rmw { map: Map::Io, reg: 0x30, mask: 0x80, val: if self.clamp { 0x80 } else { 0 } },
-            format!("analog voltage clamp {}", if self.clamp { "on" } else { "off" }),
-        ));
-        for &(map, reg, val, mask) in &self.extra {
-            let op = if mask == 0xFF { Op::Write { map, reg, val } } else { Op::Rmw { map, reg, mask, val } };
-            v.push(step(op, "user --set"));
-        }
+        v.extend(self.fe.steps(Map::Cp));
+        v.extend(self.extra.iter().map(|w| step(w.op(), "user register write")));
         v
+    }
+}
+
+impl RegWrite {
+    pub fn op(&self) -> Op {
+        if self.mask == 0xFF {
+            Op::Write { map: self.map, reg: self.reg, val: self.val }
+        } else {
+            Op::Rmw { map: self.map, reg: self.reg, mask: self.mask, val: self.val }
+        }
     }
 }
 
@@ -340,7 +439,7 @@ mod tests {
 
     #[test]
     fn recipe_encodes_registers() {
-        let r = Recipe { adc: [4, 5, 6], pll_div: 1936, fr_ll: 1386, lines: 2048, clamp: false, extra: vec![] };
+        let r = Recipe { adc: [4, 5, 6], pll_div: 1936, fr_ll: 1386, lines: 2048, fe: FrontEnd::default(), extra: vec![] };
         let steps = r.steps();
         let find = |m: Map, reg: u8| {
             steps.iter().find_map(|s| match &s.op {
@@ -353,7 +452,9 @@ mod tests {
         assert_eq!(find(Map::Io, 0x16), Some(vec![0x87, 0x90]));
         assert_eq!(find(Map::Cp, 0x90), Some(vec![0x6A]));
         assert_eq!(find(Map::Cp, 0xAB), Some(vec![0x80, 0x00]));
-        // the offsets that centred all three channels on the card
-        assert_eq!(find(Map::Cp, 0x77), Some(vec![0xE0, 0x0C, 0x03, 0x00]));
+        // full-range default levels, as verified on the card (docs/14)
+        assert_eq!(find(Map::Cp, 0x77), Some(vec![0xD8, 0xFB, 0x22, 0xC8]));
+        assert_eq!(find(Map::Cp, 0x73), Some(vec![0xD0, 0x02, 0x00, 0x80]));
+        assert_eq!(find(Map::Cp, 0x3E), Some(vec![0x00]), "pre-gain bypassed");
     }
 }

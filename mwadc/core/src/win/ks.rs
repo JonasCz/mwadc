@@ -61,6 +61,11 @@ pub struct KsDevice {
     ev: Event,
 }
 
+// Plain kernel handles; every request is synchronous on the calling thread.
+unsafe impl Send for KsDevice {}
+unsafe impl Send for Event {}
+unsafe impl Sync for Event {}
+
 /// I2C channel field of the property request (0 on the Pro Capture HDMI).
 const I2C_CHANNEL: u32 = 0;
 
