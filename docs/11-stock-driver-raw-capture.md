@@ -24,8 +24,8 @@ sample point) → DMA through the colour matrix (identity when input and output 
 ## 2. What the driver does on its own (verified in the decompile)
 
 **Inputs.** The front-end is chosen by the product ID the FPGA reports (BAR0+8 = 0x104 → HDMI front-end). It offers
-HDMI, Component, Y/C and CVBS, not VGA. Component routes Y/Pb/Pr to Ain4/5/6 (ADC0/1/2), CVBS is Ain11, S-video Y/C
-is Ain10/Ain12.
+HDMI, Component, Y/C and CVBS, not VGA. Component routes Y/Pr/Pb (Ain4/5/6) to ADC0/1/2, CVBS (Ain11) to ADC0,
+S-video Y/C (Ain10/Ain12) to ADC0/ADC2. Which ADC can reach which pin: doc 13 §2.
 
 **ADV7842 setup.** All maps at the ADI default addresses (IO 0x40, CP 0x44, AFE 0x4C, SDP 0x90, EDID 0x6C, HDMI
 0x68, …). `OP_FORMAT_SEL` = 0x42: 36-bit 4:4:4 SDR, all 12 bits per channel reach the FPGA. On a sync change the lib
@@ -117,8 +117,8 @@ A 2048 × 2048 RG10 frame is 16.8 MB; 8 slots fit easily in the 256 MB on-board 
 
 ## 5. Sample format (measured)
 
-- **RG10:** one little-endian 32-bit word per sample instant, 2:10:10:10, bits 31:30 always 1. ADC0 in bits 10–19,
-  ADC1 in 20–29, ADC2 in 0–9. ADC0 uses every code. ADC1/ADC2 arrive with 2× scale and their lowest bit always 0
+- **RG10:** one little-endian 32-bit word per sample instant, 2:10:10:10, bits 31:30 always 1, packed R:G:B =
+  ADC2:ADC0:ADC1: ADC0 in bits 10–19, ADC1 in 0–9, ADC2 in 20–29 (mux sweep). ADC0 uses every code. ADC1/ADC2 arrive with 2× scale and their lowest bit always 0
   (with CP gain 0x100 or 0x080 alike), so they carry 9 bits; where the bit is lost is open (doc 09).
 - **Y16:** ADC0 only, 10 bits MSB-aligned in 16 (low 6 bits 0).
 - **CP offsets** (CP 0x77–0x7A) only take effect when all four bytes are written in one transfer. In graphics mode

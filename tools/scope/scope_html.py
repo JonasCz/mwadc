@@ -6,7 +6,7 @@ NAME_rt.wav / NAME_rt_labels.txt in DIR. Optionally DIR/NAME:Title:Note. Without
 "FINDING ..." text is used.
 
 The page shows a WINDOW of every sample per mode (zoom/pan, residual after a fitted sine per channel,
-line-start ticks, re-centring pulses, detected jumps on channel 2) and a 1 ms min/max/mean strip of the
+line-start ticks, re-centring pulses, detected jumps on any channel) and a 1 ms min/max/mean strip of the
 whole run. The window starts at 0, or 1.5 ms before the first re-centring pulse if there is one.
 
 usage: scope_html.py OUT.html MODE [MODE ...] [--tones 1000,3700,0] [--window-ms 4] [--subtitle TEXT]
@@ -89,7 +89,7 @@ def mode(spec, tones, win_ms, slow):
         n=int(n), line_phase=int(line_phase), cx=cx,
         pulses=[[a - s0, b - s0] for a, b in pulses_all],
         fits=[fit(win[:, c], tones[c] if c < len(tones) else 0, fs) for c in range(win.shape[1])],
-        glitches=jumps(win[:, 1]) if win.shape[1] > 1 else [],
+        glitches=sorted(j for c in range(win.shape[1]) for j in jumps(win[:, c])),
         data=b64(win.reshape(-1), '<u2'), rt=None)
     rtp = os.path.join(d, f'{name}_rt.wav')
     if os.path.exists(rtp):

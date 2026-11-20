@@ -32,7 +32,7 @@ Reference devices: CX2388x PCIe cards (`cxadc`, 8-bit 28.6–54 MSPS), Domesday 
 - The card's analog line-in (48 kHz, 24 bit) alongside, on the same device clock.
 - Usable RF swing on an unmodified card: ≈ 780 of 1024 steps on Component Y with the clamp on (one channel), or
   ≈ 444 steps on every channel with the clamp off (two or three RF channels, ≈ 8.8 bits). A small board change (bias
-  network, doc 13 §6) would give the full range on all channels.
+  network, doc 13 §7) would give the full range on all channels.
 - 12 bits per channel would need a custom FPGA bitstream (the ADV7842 delivers 12; the stock framestore keeps 10).
 
 ## Non-goals

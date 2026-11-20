@@ -8,23 +8,22 @@ What is still unknown, ordered by how much it can change the plan. Established r
 | # | Question | Why it matters | How to answer |
 |---|---|---|---|
 | Q1 | Does vhs-decode cope with ≈ 8.8-bit RF (clamp off, ≈ 444 of 1024 steps)? | Decides whether the bias mod (Q6) is needed | capture real VHS RF on Y and Pb with the clamp off, decode, compare with a reference capture |
-| Q2 | Does a large or MHz signal move the clamp-off resting level, or interact with ADC0's bottom clamp (a trough every RF cycle)? | All clamp tests so far used kHz tones | RF or a ≥ 1 MHz tone, clamp on and off, compare per-line wander and DC with doc 13 §2 |
+| Q2 | Does a large or MHz signal move the clamp-off resting level, or interact with ADC0's bottom clamp (a trough every RF cycle)? | All clamp tests so far used kHz tones | RF or a ≥ 1 MHz tone, clamp on and off, compare per-line wander and DC with doc 13 §3 |
 | Q3 | Where is the ADC top in output codes (floor = 226 with offset A = 0x200)? | Confirms the ≈ 780-step clamp-on swing; picks the default offsets | offset A ≈ 0x11E, drive Y harder than the audio interface can, look for the flat top |
-| Q4 | Input bandwidth and crosstalk between the Component jacks at MHz (breakout cable, connector, PCB) | Two independent RF channels | fast-edge rise time at 100–160 MSPS (doc 13 §7); signal on one jack, look on the others |
+| Q4 | Input bandwidth and crosstalk between the Component jacks at MHz (breakout cable, connector, PCB) | Two independent RF channels | fast-edge rise time at 100–160 MSPS (doc 13 §8); signal on one jack, look on the others |
 | Q5 | S-video and CVBS inputs (Ain10/11/12): board filtering, clamp behaviour, swing | Raw S-video / composite capture on their own jacks | same tone tests as doc 13 with `--adc0 yc-y` etc. |
-| Q6 | Bias network (doc 13 §6): AVDD, REFP/REFN and the pin's mid-scale voltage on the card; coupling-capacitor value and location | Full range on all channels with the clamp off | multimeter on the powered card; locate the series caps near the ADV7842; try one input |
-| Q7 | Per-ADC mux codes: `--adc0 comp-pb --adc1 comp-y` did not swap the jacks cleanly (the green signal appeared in bits 0–9, clipped) | Routing any jack to any ADC | sweep each ADCx_SW_MAN code with a tone on one jack, map code → pin per ADC |
-| Q8 | Where do ADC1/ADC2 lose their LSB and gain their 2× scale: ADV7842 CP output or the FPGA framestore/matrix? | Whether ADC1/ADC2 can be brought to 10 bits | other CP output modes / SDK colour formats, watching the odd-code share |
-| Q9 | Can ADV7842 HPA_A/B (or INT via `MPU_STIM_INTRQ`) be driven over I2C, and is HPA wired to the HDMI connector's HPD pin? | A software-controlled switch, if the bias network ever needs one | toggle the bits, measure HDMI pin 19 |
-| Q10 | Can the clamp-off settling (1–2 min after each run, doc 13 §2) be avoided, e.g. by leaving the clamp off between runs or a VBI-timed re-centring pulse? | Usable data from the start of a capture | capture with the clamp already off for minutes; prototype the pulse timing of doc 13 §5 |
-| Q11 | Gain needed for VCR RF taps vs. the ≈ 1.6 V p-p jack range | External amplifier needed? | measure tap levels on the VCRs in use |
+| Q6 | Bias network (doc 13 §7): AVDD, REFP/REFN and the pin's mid-scale voltage on the card; coupling-capacitor value and location | Full range on all channels with the clamp off | multimeter on the powered card; locate the series caps near the ADV7842; try one input |
+| Q7 | Where do ADC1/ADC2 lose their LSB and gain their 2× scale: ADV7842 CP output or the FPGA framestore/matrix? | Whether ADC1/ADC2 can be brought to 10 bits | other CP output modes / SDK colour formats, watching the odd-code share |
+| Q8 | Can ADV7842 HPA_A/B (or INT via `MPU_STIM_INTRQ`) be driven over I2C, and is HPA wired to the HDMI connector's HPD pin? | A software-controlled switch, if the bias network ever needs one | toggle the bits, measure HDMI pin 19 |
+| Q9 | Can the clamp-off settling (1–2 min after each run, doc 13 §3) be avoided, e.g. by leaving the clamp off between runs or a VBI-timed re-centring pulse? | Usable data from the start of a capture | capture with the clamp already off for minutes; prototype the pulse timing of doc 13 §6 |
+| Q10 | Gain needed for VCR RF taps vs. the ≈ 1.6 V p-p jack range | External amplifier needed? | measure tap levels on the VCRs in use |
 
 ## Hardware details
 
 | # | Question | Why it matters | How to answer |
 |---|---|---|---|
-| Q12 | Can two ADCs select the same Ain pin, and does `PIXBUS_MSB_TO_LSB_REORDER` reach the FPGA lanes as predicted? | A 12-bit trick for one channel with the stock firmware (doc 11 §5) | ramp test with bus reversal, gains ×1 / ×0.25 |
-| Q13 | Codec model (WM8731 or CL1026) behind the line-in | Audio level and channel mapping | chip marking; a known signal on the line-in (`--audio`) |
+| Q11 | Can two ADCs select the same Ain pin, and does `PIXBUS_MSB_TO_LSB_REORDER` reach the FPGA lanes as predicted? | A 12-bit trick for one channel with the stock firmware (doc 11 §5) | ramp test with bus reversal, gains ×1 / ×0.25 |
+| Q12 | Codec model (WM8731 or CL1026) behind the line-in | Audio level and channel mapping | chip marking; a known signal on the line-in (`--audio`) |
 
 ## Assumptions taken as true (verify opportunistically)
 

@@ -1,4 +1,4 @@
-# 13 — Analog inputs: clamp, usable swing, two RF channels, board options
+# 13 — Analog inputs: routing, clamp, usable swing, two RF channels, board options
 
 Measured on two Pro Capture HDMI cards with the Component jacks of the breakout cable (2026-11-19/20), using audio tones
 (1–15 kHz) from a USB audio interface and single-channel sweeps with the clamp on and off. kHz tones only so far: RF/MHz
@@ -19,7 +19,52 @@ not verified:
 - AC-coupled: the coupling capacitor blocks DC, so something on the chip side must set the pin's DC level. That is
   the analog **voltage clamp**, or with the clamp off, the pin's own weak internal pull.
 
-## 2. The analog clamp
+## 2. Input routing: jacks → ADCs → output fields
+
+The ADV7842 has 12 analog input pins (Ain1–Ain12) and four ADCs. In the CP (component/graphics) path only ADC0, ADC1
+and ADC2 are digitised and sent to the FPGA, as the CP's channels A/B/C on its 36-bit bus, so up to three jacks can be
+captured at once. Each ADC has its own input switch, set in manual mode (AFE 0x02 bit 7): ADC0 = AFE 0x03[7:4],
+ADC1 = AFE 0x03[3:0], ADC2 = AFE 0x04[7:4], ADC3 = AFE 0x04[3:0]; the switch code is the Ain number. `mwadc capture
+--adc0/--adc1/--adc2` set these switches (`off` powers the ADC down) and refuse a pin the ADC cannot reach.
+
+**Which ADC reaches which jack** (UG-214 Table 6; confirmed on the card for Ain4 and Ain6 by sweeping every code on
+each ADC). Jacks follow ADI's reference wiring (UG-214 Table 7), which the driver uses:
+
+| Jack | Pin | `--adcN` name | ADC0 | ADC1 | ADC2 |
+|---|---|---|---|---|---|
+| Component Y (green) | Ain4 | `comp-y` | ✓ | ✓ | ✓ |
+| Component Pr (red) | Ain5 | `comp-pr` | | ✓ | ✓ |
+| Component Pb (blue) | Ain6 | `comp-pb` | | | ✓ |
+| S-video Y | Ain10 | `yc-y` | ✓ | | |
+| Composite (CVBS) | Ain11 | `cvbs` | ✓ | ✓ | |
+| S-video C | Ain12 | `yc-c` | | | ✓ |
+
+Other pins (Ain1–3, 7–9: VGA and SCART on other boards) are not on this card's breakout.
+
+| Capture | Options |
+|---|---|
+| Component Y + Pr + Pb (default) | `--adc0 comp-y --adc1 comp-pr --adc2 comp-pb` |
+| S-video Y + C, plus composite | `--adc0 yc-y --adc1 cvbs --adc2 yc-c` |
+| Composite only | `--adc0 cvbs --adc1 off --adc2 off` (or `--format y16` for ADC0 alone) |
+
+**Output fields** (RG10 word, packed R:G:B = ADC2:ADC0:ADC1):
+
+| ADC | RG10 bits | `export` file | Y16 |
+|---|---|---|---|
+| ADC0 | 10–19 | `adc0.s16` | yes (the only channel) |
+| ADC1 | 0–9 | `adc1.s16` | — |
+| ADC2 | 20–29 | `adc2.s16` | — |
+
+ADC1 and ADC2 arrive with 2× scale and 9 bits (doc 11 §5), so the 10-bit channel is ADC0: put the most demanding
+signal there. ADI's routing rules for its own decoders (CVBS/Y on ADC0, S-video C on ADC2) only matter for the SD
+decoder; for raw capture only the reachability above counts.
+
+**ADC3 cannot be captured.** It exists for SCART RGB: the SD decoder (SDP) digitises CVBS on ADC0 and R/B/G on
+ADC1/ADC2/ADC3 and mixes them with the fast-blank signal (UG-214 Table 7, §6.9). The CP has only three channels (A/B/C =
+ADC0–2) and the output bus carries 3 × 12 bits, so ADC3's samples never leave the chip on the path we capture; the SDP,
+which does use it, outputs decoded video only.
+
+## 3. The analog clamp
 
 **Switch:** IO 0x30 bit 7. ADI documents it as `VOLTAGE_CLAMP_EN` only for the sibling ADV7604 (same register, same
 0x88 reset value; its ESDP mode for VCR signals turns it off); on the ADV7842 it is undocumented, and measurement
@@ -30,15 +75,15 @@ confirms it works. It is one bit for all channels. `mwadc capture --clamp on|off
 | Channel | Clamp on | Clamp off |
 |---|---|---|
 | ADC0 (Ain4, Component Y, green) | Bottom ("sync-tip") clamp: every trough is held at ≈ 244 steps above the ADC floor and the wave hangs upward from it (DC = trough + amplitude). Adds nothing measurable: residuals above 1 MHz and below 20 kHz and per-line wander equal the clamp-off values at every level tested. No drift | clean, settles to its resting level |
-| ADC1, ADC2 (Ain5/6, Pb/Pr) | Mid-level clamp that keeps pushing on the signal: per-line wander and glitch bursts (median 46 samples, up to 1400), growing with level from the smallest signal tested (2.3 → 19 codes rms per line). Same with ADC0 silent, so not crosstalk. Too frequent to interpolate | clean, settles to its resting level |
+| ADC1, ADC2 (Pr/Pb; measured on ADC2 with Pb) | Mid-level clamp that keeps pushing on the signal: per-line wander and glitch bursts (median 46 samples, up to 1400), growing with level from the smallest signal tested (2.3 → 19 codes rms per line). Same with ADC0 silent, so not crosstalk. Too frequent to interpolate | clean, settles to its resting level |
 
 **Clamp off, resting level.** The input does not float towards a rail. It relaxes exponentially (τ ≈ 25–30 s) to a fixed
 resting point and stays there (7-minute run): ADC0 ≈ 222 steps above the ADC floor (≈ 22 % up the range, output code
-≈ 445 with the default offsets, the same on both cards). Pb/Pr also rest ≈ 20 % up their range (board-dependent). With
+≈ 445 with the default offsets, the same on both cards). ADC1/ADC2 also rest ≈ 20 % up their range (board-dependent). With
 0.1 µF that time constant means an internal pull equivalent to ≈ 250 MΩ. Because `mwadc` restores the clamp after every
 run, each clamp-off capture starts at the clamped level and needs 1–2 minutes to settle.
 
-## 3. Terms and usable swing
+## 4. Terms and usable swing
 
 - **ADC floor / top:** the lowest and highest input voltage the ADC can digitise (1024 steps apart, 10 bits kept).
 - **Output codes 0–1023 are a window** onto those steps, slid by the CP offsets. With the default offsets ADC0's floor
@@ -68,19 +113,19 @@ clamp on, ADC0 only:           244 ▲~~~~~~~~~~~~~~~~~~~~~~~~~▲ 1024
 ADC1/ADC2 show half their ADC range at one output code per ADC step (2× scale, doc 11 §5); a clamp-off signal of
 ≈ 440 steps fits inside that at full resolution.
 
-## 4. One or two RF channels
+## 5. One or two RF channels
 
-| Setup | ADC0 (Y) | ADC1/ADC2 (Pb/Pr) |
+| Setup | ADC0 (Y) | ADC1/ADC2 |
 |---|---|---|
 | Clamp on | ≈ 780 steps, clean | disturbed: not usable |
 | Clamp off (`mwadc` default) | ≈ 444 steps, clean | ≈ 440 steps, clean |
-| Clamp off + short re-centring pulses in the VBI (§5) | pulses re-seat the trough (towards ≈ 780) | pulses pull towards mid-scale (towards the full range); disturbance only inside the pulses |
-| Clamp off + bias network (§6) | full range | full range |
+| Clamp off + short re-centring pulses in the VBI (§6) | pulses re-seat the trough (towards ≈ 780) | pulses pull towards mid-scale (towards the full range); disturbance only inside the pulses |
+| Clamp off + bias network (§7) | full range | full range |
 
 Today: one RF channel → `--clamp on`, RF on Component Y. Two channels (video + hi-fi audio, S-video Y + C) →
-`--clamp off`, RF on Y and Pb (or Pr). Automatic selection from the inputs in use is planned.
+`--clamp off`, RF on Y (ADC0) and Pr (ADC1) or Pb (ADC2). Automatic selection from the inputs in use is planned.
 
-## 5. Re-centring pulses (timing measured, not implemented)
+## 6. Re-centring pulses (timing measured, not implemented)
 
 Turning the clamp on briefly re-seats the DC level; done inside the RF's vertical blanking the disturbance would hit no
 picture. Measured on the card: one I2C write takes 317 µs median (740 µs p99, the FPGA's I2C master), and the device
@@ -88,7 +133,7 @@ clock (the same as the frame timestamps) reads in 6 µs, so the shortest pulse i
 ≈ ±0.2–0.4 ms by busy-waiting on the device clock. The VBI is ≈ 1.3–1.6 ms. Earlier trials with untimed pulses: 2 ms
 every 2 s was too short to hold the level; 20 ms every 1 s held it but each pulse stepped the DC by up to ~45 codes.
 
-## 6. Board options
+## 7. Board options
 
 **Bias network (gives every channel the full range with the clamp off).** One resistor per input from the Ain side of
 its coupling capacitor to a shared node at the ADC's mid-scale (CML ≈ 0.91 V), decoupled by 10 µF:
@@ -107,7 +152,7 @@ Ain side of each coupling cap ── 100 kΩ ──┘        │
   FPGA's DDR termination voltages and unfiltered digital rails; an external source is blocked by the coupling capacitor.
 - Signal integrity: the RF's source impedance at the pin is ≈ 16 Ω, so 100 kΩ in parallel and its noise do not matter;
   crosstalk through the shared node is ≈ −150 dB at 1 kHz, less at RF. Use a ceramic capacitor.
-- Normal use with the stock driver keeps working: Pb/Pr clamp to mid-scale, the point the bias pulls to; on Y the bias
+- Normal use with the stock driver keeps working: ADC1/ADC2 clamp to mid-scale, the point the bias pulls to; on Y the bias
   moves the clamped black level by ≈ 0.8 mV per 64 µs line (under one code), reset by the clamp every line. No switch
   needed. If one is wanted, put it in the bias branch, not the signal path; candidate control lines (unverified): the
   ADV7842's I2C-controllable hot-plug outputs (HPA_A/B), possibly wired to the HDMI connector's HPD pin.
@@ -121,7 +166,7 @@ restore averaged over hundreds of lines; the disturbance inside each clamp actio
 gives ≈ 37 kHz first order at ≈ −7 dB, enough to clean up audio-interface images. Setting the interface to 192 kHz moves
 its images further up.
 
-## 7. Bandwidth and other inputs
+## 8. Bandwidth and other inputs
 
 - Path: RCA → breakout cable → HD15 plug → card → network above → Ain pin → internal anti-alias filter (off in the
   recipe; lowest setting ~10–17 MHz) → ADC.
@@ -130,6 +175,6 @@ its images further up.
   expected. Measured so far: flat to at least ~1 MHz. Cheap test without a generator: a fast logic edge (GPIO through an
   attenuator, ≈ 0.5 V) captured at 100–160 MSPS; bandwidth ≈ 0.35 / rise time.
 - Crosstalk between jacks at MHz (breakout conductors) is the more likely limit for two RF channels; not measured yet.
-- **S-video and CVBS jacks** reach the same ADCs through the mux (`--adc0 yc-y`, `cvbs`, …) but are untested: the board
-  may filter these SD inputs (their idle noise is lower, 0.6 vs 1.5 codes), and their clamp behaviour may differ. A
-  mini-DIN → 2 × RCA adapter into the Component Y and Pb jacks avoids both questions for raw S-video capture.
+- **S-video and CVBS jacks** (routing in §2) are untested: the board may filter these SD inputs (their idle noise is
+  lower, 0.6 vs 1.5 codes), and their clamp behaviour may differ. A mini-DIN → 2 × RCA adapter into the Component Y
+  and Pr jacks avoids both questions for raw S-video capture.

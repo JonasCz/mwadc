@@ -9,8 +9,8 @@ Two views of the same capture:
 * ``<name>_rt.wav``: the whole capture in real time, boxcar-averaged by ``slow`` samples (40 MSPS ->
   40 kHz). Use it to hear/see slow effects: DC drift, re-centring pulses, frame boundaries.
 
-Channels: 1 = ADC0 (RG10 bits 10-19, Component Y / green), 2 = ADC1 (bits 20-29, Pb / blue),
-3 = ADC2 (bits 0-9, Pr / red); one channel for Y16 captures (ADC0). Samples are written as signed
+Channels: 1 = ADC0 (RG10 bits 10-19, Component Y by default), 2 = ADC1 (bits 0-9, Pr), 3 = ADC2
+(bits 20-29, Pb); one channel for Y16 captures (ADC0). Samples are written as signed
 16-bit: (code - 512) * 64, so code 0 and 1023 are the rails.
 
 Label tracks (Audacity: File > Import > Labels), one per WAV, in that WAV's own time base:
@@ -66,7 +66,7 @@ class Frames:
         a = a.reshape(self.cy, self.stride_words)[:, :self.cx].ravel()
         if self.y16:
             return (a >> 6).astype(np.float32)[:, None]
-        return np.stack([(a >> s) & 0x3FF for s in (10, 20, 0)], 1).astype(np.float32)
+        return np.stack([(a >> s) & 0x3FF for s in (10, 0, 20)], 1).astype(np.float32)
 
 
 def recenter_pulses(log):

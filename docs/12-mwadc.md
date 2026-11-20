@@ -38,7 +38,7 @@ mwadc -b 0 bar0 <offset> [count]             read FPGA registers (known-safe off
 | `--seconds` / `--frames` | 1 s | capture length |
 | `--format` | rgb10 | rgb10: ADC0/1/2, 3 × 10 bit (up to ~100 MSPS); y16: ADC0 only (up to 160 MSPS) |
 | `--clamp` | off | ADV7842 analog clamp (doc 13): off = clean on all channels; on = only ADC0 usable, more swing |
-| `--adc0/1/2` | comp-y / comp-pb / comp-pr | input per ADC: comp-y, comp-pb, comp-pr, cvbs, yc-y, yc-c, ainN, off |
+| `--adc0/1/2` | comp-y / comp-pr / comp-pb | input per ADC: comp-y, comp-pr, comp-pb, yc-y, yc-c, cvbs, ainN, off. Each ADC reaches only some jacks (doc 13 §2); S-video + composite: `--adc0 yc-y --adc1 cvbs --adc2 yc-c` |
 | `--audio` | off | also record the card's line-in (audio.wav, audio.csv) |
 | `--width`, `--lines` | auto, 2048 | override the geometry (2048 lines = largest frame, fewest wake-ups). Smaller frames, e.g. the driver's 720 × 480 default, work too but only add overhead |
 | `--set map:reg=val[/mask]` | | extra ADV7842 writes after the recipe (CP writes reach the real CP) |
@@ -80,7 +80,7 @@ Each run writes `sessions/<time>_capture/`:
 - with `--audio`: `audio.wav` (stereo, 32-bit, 48 kHz) and `audio.csv` (device timestamp per 192-sample block, same
   clock as `frames.csv`)
 
-`mwadc export <session>` writes `adc0.s16`, `adc1.s16`, `adc2.s16` (signed 16-bit, `(code << 6) − 32768`), the format
+`mwadc export <session>` writes `adc0.s16`, `adc1.s16`, `adc2.s16` (RG10 bits 10–19, 0–9, 20–29) (signed 16-bit, `(code << 6) − 32768`), the format
 vhs-decode reads, and prints the exact rate for `-f`.
 
 ## 5. Analysis helpers (`tools/`)
@@ -92,7 +92,7 @@ vhs-decode reads, and prints the exact rate for `-f`.
 
 ## 6. Test signal used so far
 
-Focusrite USB audio interface line out into the Component jacks (L → Y, R → Pb), tones from a 48 kHz WAV. It is fine
+Focusrite USB audio interface line out into two Component jacks (L → Y, R → Pb), tones from a 48 kHz WAV. It is fine
 for kHz tones, but the interface runs at 96 kHz and leaves images at 96 kHz ± f (−45 dBc) plus noise up to ~1 MHz, which
-the 20 MHz-wide ADC sees. Filter it (doc 13 §6) or low-pass in analysis when a clean trace matters. Remote-desktop tools
+the 20 MHz-wide ADC sees. Filter it (doc 13 §7) or low-pass in analysis when a clean trace matters. Remote-desktop tools
 (Parsec) may redirect the default audio device: check that the tone actually arrives.

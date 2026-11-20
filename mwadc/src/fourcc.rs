@@ -1,8 +1,8 @@
 //! Capture pixel formats and where each ADC's samples sit in the pixel word (measured, docs/11 §5).
 //!
-//! RG10: one little-endian 32-bit word per sample instant, 2:10:10:10 with bits 31:30 always 1.
-//! ADC0 is in bits 10-19, ADC1 in 20-29, ADC2 in 0-9. ADC1/ADC2 arrive with 2x scale and their
-//! lowest bit always 0. Y16: ADC0 only, 10 bits MSB-aligned in 16.
+//! RG10: one little-endian 32-bit word per sample instant, 2:10:10:10 with bits 31:30 always 1, packed
+//! as R:G:B = ADC2:ADC0:ADC1 (bits 20-29 / 10-19 / 0-9; with Component input Pb / Y / Pr). ADC1/ADC2 arrive with
+//! 2x scale and their lowest bit always 0. Y16: ADC0 only, 10 bits MSB-aligned in 16.
 
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +52,7 @@ impl Format {
     /// Sample fields within the little-endian pixel word, named by ADC.
     pub fn fields(self) -> &'static [Field] {
         const Y16: &[Field] = &[f("adc0", 6, 10)];
-        const RG10: &[Field] = &[f("adc0", 10, 10), f("adc1", 20, 10), f("adc2", 0, 10)];
+        const RG10: &[Field] = &[f("adc0", 10, 10), f("adc1", 0, 10), f("adc2", 20, 10)];
         match self {
             Format::Y16 => Y16,
             Format::Rgb10 => RG10,
@@ -91,12 +91,11 @@ mod tests {
 
     #[test]
     fn rg10_fields() {
-        // a word seen on the card: 0xc0c0000c -> adc0 0, adc1 12, adc2 12
-        let w = pixel_word(&0xC0C0_000Cu32.to_le_bytes());
+        // ADC0 = 1 in bits 10-19, ADC1 = 2 in bits 0-9, ADC2 = 3 in bits 20-29 (mux sweep on the card)
+        let word: u32 = 0xC000_0000 | 3 << 20 | 1 << 10 | 2;
+        let w = pixel_word(&word.to_le_bytes());
         let fl = Format::Rgb10.fields();
-        assert_eq!(extract(w, &fl[0]), 0);
-        assert_eq!(extract(w, &fl[1]), 12);
-        assert_eq!(extract(w, &fl[2]), 12);
+        assert_eq!([extract(w, &fl[0]), extract(w, &fl[1]), extract(w, &fl[2])], [1, 2, 3]);
         let y = pixel_word(&(500u16 << 6).to_le_bytes());
         assert_eq!(extract(y, &Format::Y16.fields()[0]), 500);
     }

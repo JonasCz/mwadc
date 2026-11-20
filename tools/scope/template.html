@@ -59,9 +59,9 @@ canvas { display: block; width: 100%; touch-action: none }
     <nav class="rail" id="modes" aria-label="Capture mode"><span class="lbl">Capture</span></nav>
     <section class="stage">
       <div class="ctl">
-        <label class="chip"><input type="checkbox" id="chY" checked><span><i style="background:var(--y)"></i> Y · green · ADC0</span></label>
-        <label class="chip"><input type="checkbox" id="chPb" checked><span><i style="background:var(--pb)"></i> Pb · blue · ADC1</span></label>
-        <label class="chip"><input type="checkbox" id="chPr" checked><span><i style="background:var(--pr)"></i> Pr · red · ADC2</span></label>
+        <label class="chip"><input type="checkbox" id="chY" checked><span><i style="background:var(--y)"></i> ch1 · ADC0</span></label>
+        <label class="chip"><input type="checkbox" id="chPb" checked><span><i style="background:var(--pb)"></i> ch2 · ADC1</span></label>
+        <label class="chip"><input type="checkbox" id="chPr" checked><span><i style="background:var(--pr)"></i> ch3 · ADC2</span></label>
         <span class="seg" role="group" aria-label="View">
           <button id="vSig" aria-pressed="true">Signal</button><button id="vRes" aria-pressed="false">Residual</button>
         </span>
@@ -73,7 +73,7 @@ canvas { display: block; width: 100%; touch-action: none }
       <div class="readout" id="ro">Drag to pan, wheel or pinch to zoom, double-click to reset. Hover for values.</div>
       <div class="note" id="note"></div>
       <div class="scope" id="rtbox"><canvas id="rt" aria-label="Real-time strip"></canvas></div>
-      <p class="legend"><b>Markers:</b> ticks on the top edge are line starts (drawn when zoomed in), purple triangles are detected jumps on Pb (> 90 codes between adjacent 32-sample means), the shaded band is a re-centring pulse as logged (the clamp actually switches about 0.3 ms later). <b>Residual</b> subtracts the sine fitted to each channel, which makes clamp kicks and the audio interface's ultrasonic content visible. <b>Strip:</b> per-millisecond min/max band and mean for the whole run, so the slow DC behaviour shows.</p>
+      <p class="legend"><b>Markers:</b> ticks on the top edge are line starts (drawn when zoomed in), purple triangles are detected jumps (> 90 codes between adjacent 32-sample means), the shaded band is a re-centring pulse as logged (the clamp actually switches about 0.3 ms later). <b>Residual</b> subtracts the sine fitted to each channel, which makes clamp kicks and the audio interface's ultrasonic content visible. <b>Strip:</b> per-millisecond min/max band and mean for the whole run, so the slow DC behaviour shows.</p>
     </section>
   </div>
 </div>
@@ -185,7 +185,7 @@ canvas { display: block; width: 100%; touch-action: none }
     const fx = (e.clientX - r.left - PAD.l) / pw; if (fx < 0 || fx > 1) return;
     const st = mode(cur), k = Math.round(x0 + fx * (x1 - x0)), M = st.m; if (k < 0 || k >= M.n) return;
     const ln = Math.floor((k - M.line_phase) / CX), pos = ((k - M.line_phase) % CX + CX) % CX;
-    const v = ['Y', 'Pb', 'Pr'].map((nm, c) => nm + ' ' + st.ch[c][k].toFixed(0) + ' (res ' + st.res[c][k].toFixed(1) + ')').join('   ');
+    const v = ['ch1', 'ch2', 'ch3'].map((nm, c) => nm + ' ' + st.ch[c][k].toFixed(0) + ' (res ' + st.res[c][k].toFixed(1) + ')').join('   ');
     ro.textContent = 't ' + (k / FS * 1e6).toFixed(3) + ' µs   sample ' + k + '   line +' + ln + ' @' + pos + '   ' + v;
   });
   const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = null; cv.style.cursor = 'grab'; };

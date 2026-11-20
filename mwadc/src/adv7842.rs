@@ -112,7 +112,12 @@ pub fn dev_name(dev8: u8) -> String {
     }
 }
 
-/// Analog input pin for an ADC, by bracket connector (lib routing, doc 11 §2) or `ainN`; 0 = off.
+/// Pins each ADC's input switch can reach (UG-214 Table 6; the switch code is the Ain number).
+/// Confirmed on the card for Ain4 (all three) and Ain6 (ADC2 only).
+pub const REACH: [&[u8]; 3] = [&[1, 4, 7, 9, 10, 11], &[2, 4, 5, 8, 11], &[3, 4, 5, 6, 9, 12]];
+
+/// Analog input pin for an ADC, by breakout jack or `ainN`; 0 = off. Jacks follow ADI's reference wiring,
+/// which the driver uses: Component Y/Pr/Pb = Ain4/5/6, S-video Y/C = Ain10/12, CVBS = Ain11.
 pub fn parse_ain(s: &str) -> Result<u8> {
     let l = s.to_ascii_lowercase();
     Ok(match l.as_str() {
@@ -121,8 +126,8 @@ pub fn parse_ain(s: &str) -> Result<u8> {
         "yc-y" | "svideo-y" => 10,
         "yc-c" | "svideo-c" => 12,
         "comp-y" | "y" => 4,
-        "comp-pb" | "pb" => 5,
-        "comp-pr" | "pr" => 6,
+        "comp-pr" | "pr" => 5,
+        "comp-pb" | "pb" => 6,
         _ => {
             let num = l.strip_prefix("ain").with_context(|| format!("unknown ADC source '{s}'"))?;
             let n: u8 = num.parse().with_context(|| format!("bad Ain number in '{s}'"))?;
@@ -132,6 +137,17 @@ pub fn parse_ain(s: &str) -> Result<u8> {
             n
         }
     })
+}
+
+/// Check that each ADC can reach its pin; names the ADCs that can when it cannot.
+pub fn check_reach(adc: [u8; 3]) -> Result<()> {
+    for (i, &pin) in adc.iter().enumerate() {
+        if pin != 0 && !REACH[i].contains(&pin) {
+            let able: Vec<String> = (0..3).filter(|&k| REACH[k].contains(&pin)).map(|k| format!("ADC{k}")).collect();
+            bail!("ADC{i} cannot reach Ain{pin}; it can be routed to {}", if able.is_empty() { "no captured ADC".into() } else { able.join(", ") });
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -305,6 +321,14 @@ mod tests {
     #[test]
     fn gain_unity_matches_mainline() {
         assert_eq!(gain_bytes(0x100, 0x100, 0x100), vec![0xD0, 0x04, 0x01, 0x00]);
+    }
+
+    #[test]
+    fn reach() {
+        assert!(check_reach([4, 5, 6]).is_ok(), "component Y/Pr/Pb");
+        assert!(check_reach([10, 11, 12]).is_ok(), "S-video Y, CVBS, S-video C");
+        assert!(check_reach([6, 0, 0]).is_err(), "Pb only on ADC2");
+        assert!(check_reach([0, 0, 0]).is_ok());
     }
 
     #[test]

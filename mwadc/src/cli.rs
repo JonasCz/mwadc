@@ -125,14 +125,15 @@ pub struct CaptureArgs {
     /// on: only ADC0 (Component Y) is clean, with its trough held near the bottom (docs/13)
     #[arg(long, value_enum, default_value_t = OnOff::Off)]
     pub clamp: OnOff,
-    /// ADC0 input: comp-y, comp-pb, comp-pr, cvbs, yc-y, yc-c, ainN, off
+    /// Input of ADC0 (RG10 bits 10-19; the Y16 channel): comp-y, yc-y, cvbs, ainN (1 4 7 9 10 11) or off
+    /// (docs/13 §2)
     #[arg(long, default_value = "comp-y")]
     pub adc0: String,
-    /// ADC1 input (see --adc0)
-    #[arg(long, default_value = "comp-pb")]
-    pub adc1: String,
-    /// ADC2 input (see --adc0)
+    /// Input of ADC1 (RG10 bits 0-9): comp-y, comp-pr, cvbs, ainN (2 4 5 8 11) or off
     #[arg(long, default_value = "comp-pr")]
+    pub adc1: String,
+    /// Input of ADC2 (RG10 bits 20-29): comp-y, comp-pr, comp-pb, yc-c, ainN (3 4 5 6 9 12) or off
+    #[arg(long, default_value = "comp-pb")]
     pub adc2: String,
     /// Samples per line instead of the automatic choice (<= 2048)
     #[arg(long)]
@@ -163,7 +164,9 @@ pub struct ExportArgs {
 
 impl CaptureArgs {
     pub fn adcs(&self) -> Result<[u8; 3]> {
-        Ok([adv7842::parse_ain(&self.adc0)?, adv7842::parse_ain(&self.adc1)?, adv7842::parse_ain(&self.adc2)?])
+        let a = [adv7842::parse_ain(&self.adc0)?, adv7842::parse_ain(&self.adc1)?, adv7842::parse_ain(&self.adc2)?];
+        adv7842::check_reach(a)?;
+        Ok(a)
     }
 
     pub fn extra(&self) -> Result<Vec<(Map, u8, u8, u8)>> {
