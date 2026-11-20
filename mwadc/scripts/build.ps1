@@ -76,4 +76,4 @@ if ($SdkDll -and (Test-Path $SdkDll)) {
 Write-Host ""
 Write-Host "built $dist\mwadc.exe"
 Write-Host "first run:  $dist\mwadc.exe list"
-Write-Host "then:       $dist\mwadc.exe probe     (read-only, see docs\12-test-tooling-and-next-steps.md)"
+Write-Host "then:       $dist\mwadc.exe -b 0 capture   (see docs\12-mwadc.md)"

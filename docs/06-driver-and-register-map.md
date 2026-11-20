@@ -1,4 +1,4 @@
-# 06 — Linux driver structure and FPGA register map (stock firmware)
+# 06 — Driver structure and FPGA register map (stock firmware)
 
 Sources: `ProCaptureForLinux_1.3.4458/src` (GPL shim: `sources/`, `public/`), closed `ProCaptureLib_64.lib`
 (symbols via `nm`, offsets via `objdump -d`; disassembly saved during analysis), Windows driver strings for
@@ -80,7 +80,7 @@ at +0x154…+0x194, pixel-format/control word at +0xA0 / +0x140. Sync meter at v
 duration in ref-clock ticks, +0xC line counts).
 
 Verified block bases (from `_init_devices`): DMA controllers at BAR0+0x280 (ring) / +0x340 / +0x380 / +0x3C0, PCIe
-memory writers +0x400 / +0x440, audio capture +0x240, video capture block +0x2000 (full map in doc 11 §16.1).
+memory writers +0x400 / +0x440, audio capture +0x240, video capture block +0x2000 (control word at +0x20: 0 idle, 0x3 writing; H/V window at +0x24/+0x28/+0x2C).
 
 DMA controller registers were located relative to the SPI block in the disassembly (+0xC/+0x10/+0x14 "controller
 regs") — exact base to be confirmed.
@@ -97,13 +97,3 @@ regs") — exact base to be confirmed.
   driver), from the FPGA's VFS framestores into locked user pages (`v4l2-sg-buf.c`, `mw-dma-user.c`).
 - Pixel formats the stock firmware can DMA (from the Windows driver FourCC table / release notes): NV12, NV21, YV12, I420,
   YV16, I422, NV16, NV61, AYUV, RGB/RGBA/ARGB/ABGR/BGR, P010, P210 (10-bit, firmware ≥2.27). **No 12-bit, no raw.**
-
-## 5. Why none of this is reused in the custom design
-
-(For using the stock pipeline *as is* to carry raw samples, see doc 11.)
-
-The pipeline is HDMI/SDI-centric and closed; its DMA descriptor format could be mimicked so that the stock driver
-would carry raw samples, but a from-scratch design with its own PCI ID and an open DMA core (XDMA or litepcie) is
-simpler, fully documented, and avoids the authentication checks. What *is* reused: knowledge of which on-board
-peripherals exist and how they are wired (I2C master → ADV7842, SPI → flash, I2S → codec), and the BAR0+0x24-style
-"reconfig" idea (a custom design should also expose an IPROG trigger so re-flash + reload needs no power cycle).

@@ -1,4 +1,4 @@
-//! Hidden diagnostic KS properties of MWProCapture.sys (doc 11 §11.3), sent with
+//! Hidden diagnostic KS properties of MWProCapture.sys (doc 07), sent with
 //! `DeviceIoControl(IOCTL_KS_PROPERTY)` to the channel's device interface, the same way
 //! LibMWCapture.dll talks to the driver.
 //!
@@ -59,9 +59,10 @@ impl Drop for Event {
 pub struct KsDevice {
     h: HANDLE,
     ev: Event,
-    pub i2c_channel: u32,
-    pub allow_unsafe_bar0: bool,
 }
+
+/// I2C channel field of the property request (0 on the Pro Capture HDMI).
+const I2C_CHANNEL: u32 = 0;
 
 impl Drop for KsDevice {
     fn drop(&mut self) {
@@ -71,7 +72,7 @@ impl Drop for KsDevice {
 
 impl KsDevice {
     /// Open our own filter handle on the channel's device interface path (NUL-terminated).
-    pub fn open(path: &[u16], i2c_channel: u32, allow_unsafe_bar0: bool) -> Result<KsDevice> {
+    pub fn open(path: &[u16]) -> Result<KsDevice> {
         let h = unsafe {
             CreateFileW(
                 path.as_ptr(),
@@ -90,7 +91,7 @@ impl KsDevice {
                 unsafe { GetLastError() }
             );
         }
-        Ok(KsDevice { h, ev: Event::new(true)?, i2c_channel, allow_unsafe_bar0 })
+        Ok(KsDevice { h, ev: Event::new(true)? })
     }
 
     /// One KS property request on the Magewell filter set. Returns bytes transferred.
@@ -139,7 +140,7 @@ impl KsDevice {
     }
 
     fn i2c_req(&self, dev8: u8, reg: u8) -> [u8; 6] {
-        let c = self.i2c_channel.to_le_bytes();
+        let c = I2C_CHANNEL.to_le_bytes();
         [c[0], c[1], c[2], c[3], dev8, reg]
     }
 }
@@ -174,16 +175,9 @@ impl RegBus for KsDevice {
     }
 
     fn bar0_read(&mut self, off: u32) -> Result<u32> {
-        bar0_check(off, false, self.allow_unsafe_bar0)?;
+        bar0_check(off)?;
         let mut d = [0u8; 4];
         self.property(PROP_BAR0, KSPROPERTY_TYPE_GET, &off.to_le_bytes(), &mut d)?;
         Ok(u32::from_le_bytes(d))
-    }
-
-    fn bar0_write(&mut self, off: u32, val: u32) -> Result<()> {
-        bar0_check(off, true, self.allow_unsafe_bar0)?;
-        let mut d = val.to_le_bytes();
-        self.property(PROP_BAR0, KSPROPERTY_TYPE_SET, &off.to_le_bytes(), &mut d)?;
-        Ok(())
     }
 }

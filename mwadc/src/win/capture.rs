@@ -1,8 +1,8 @@
-//! Capture by explicit framestore slot index (doc 11 §5): with an index >= 0 the driver never
+//! Capture by explicit framestore slot index (doc 11 §2): with an index >= 0 the driver never
 //! substitutes its NoSignal/Locking placeholder images, so whatever the FPGA wrote is returned.
 //!
-//! Every slot is read in order (unless `newest_only`), and each frame is checked against the
-//! device timestamps for skipped frames (gaps) and for being overwritten while it was read (torn).
+//! Every slot is read in order, and each frame is checked against the device timestamps for
+//! skipped frames (gaps) and for being overwritten while it was read (torn).
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -15,7 +15,7 @@ use anyhow::{anyhow, bail, Result};
 
 use super::ks::Event;
 use super::sdk::{self, api, check, Channel};
-use crate::analyze::CaptureMeta;
+use crate::export::CaptureMeta;
 use crate::fourcc::Format;
 use crate::session::Session;
 use crate::say;
@@ -27,8 +27,6 @@ pub struct Spec {
     pub frames: u32,
     pub color: i32,
     pub quant: i32,
-    pub sequential: bool,
-    pub stall: Duration,
     pub sample_rate_hz: Option<f64>,
     pub mode: String,
     pub notes: Vec<String>,
@@ -43,21 +41,21 @@ pub struct Summary {
 }
 
 const POOL: usize = 6;
+/// Stop when no new frame arrives for this long.
+const STALL: Duration = Duration::from_secs(3);
 
-/// `tick` runs about every 100 ms during capture (register watchdogs, state logging).
-pub fn run(ch: &Channel, spec: &Spec, session: &Session, tick: &mut dyn FnMut(&Channel) -> Result<()>) -> Result<Summary> {
+pub fn run(ch: &Channel, spec: &Spec, session: &Session) -> Result<Summary> {
     let stride = spec.fmt.min_stride(spec.cx);
     let frame_bytes = stride * spec.cy;
     let a = api();
     say!(
-        "capture: {} {}x{} stride {} ({} KiB/frame), {} frames, {} slots",
+        "capture: {} {}x{} stride {} ({} KiB/frame), {} frames",
         spec.fmt.name(),
         spec.cx,
         spec.cy,
         stride,
         frame_bytes / 1024,
-        spec.frames,
-        if spec.sequential { "every" } else { "newest" }
+        spec.frames
     );
 
     let cap_ev = Event::new(false)?;
@@ -140,7 +138,6 @@ pub fn run(ch: &Channel, spec: &Spec, session: &Session, tick: &mut dyn FnMut(&C
         }
         if last_tick.elapsed() >= Duration::from_millis(100) {
             last_tick = Instant::now();
-            tick(ch)?;
             let st = ch.signal().map(|s| s.state).unwrap_or(-1);
             if st != last_state {
                 say!("  [{:7.3}s] signal state {} -> {}", t_start.elapsed().as_secs_f64(), sdk::state_name(last_state), sdk::state_name(st));
@@ -151,8 +148,8 @@ pub fn run(ch: &Channel, spec: &Spec, session: &Session, tick: &mut dyn FnMut(&C
         let bi = ch.buffer_info()?;
         let newest = bi.newest_buffered;
         if newest == last_slot {
-            if last_new.elapsed() > spec.stall {
-                say!("  no new frame for {:.1}s: stopping (FPGA input writer not running?)", spec.stall.as_secs_f64());
+            if last_new.elapsed() > STALL {
+                say!("  no new frame for {:.1}s: stopping (FPGA input writer not running?)", STALL.as_secs_f64());
                 stalled = true;
                 break;
             }
@@ -160,12 +157,8 @@ pub fn run(ch: &Channel, spec: &Spec, session: &Session, tick: &mut dyn FnMut(&C
         }
         let n_new = (newest as u32 + cmax - last_slot as u32) % cmax;
         behind_max = behind_max.max(n_new);
-        let slots: Vec<u8> = if spec.sequential {
-            (1..=n_new).map(|k| ((last_slot as u32 + k) % cmax) as u8).collect()
-        } else {
-            vec![newest]
-        };
-        for slot in slots {
+        for k in 1..=n_new {
+            let slot = ((last_slot as u32 + k) % cmax) as u8;
             if captured >= spec.frames {
                 break 'outer;
             }

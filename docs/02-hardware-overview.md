@@ -10,7 +10,7 @@ UG-214, visual inspection by the owner (ADV7842 confirmed on the Pro Capture HDM
 |---|---|---|---|
 | 0x0002 | Pro Capture AIO | XC7A35T | yes |
 | 0x0003 | Pro Capture DVI | XC7A35T | ? |
-| **0x0004** | **Pro Capture HDMI** (this project) | **XC7A35T** (IDCODE 0x0362D093) | yes (component, S-video, CVBS, audio — the driver offers **no VGA** on this model, doc 11 §2) |
+| **0x0004** | **Pro Capture HDMI** (this project) | **XC7A35T** (IDCODE 0x0362D093) | yes (component, S-video, CVBS, audio — the driver offers **no VGA** on this model) |
 | 0x0005/6/9/0x13 | SDI / Dual SDI / Quad SDI / Mini SDI | XC7A35T | no |
 | 0x0008/0x10/0x11 | Dual HDMI / Quad HDMI / Mini HDMI | XC7A35T | no |
 | 0x0012 | HDMI 4K | XC7A35T | ? |
@@ -38,15 +38,15 @@ PI7C9X2G PCIe switch with its own EEPROM (irrelevant to this project).
 | 28.63636 MHz crystal (at the ADV7842) | ADV7842 reference; source of the free-run sample clock | ADV7842 datasheet pin XTALP/XTALN |
 | Reference oscillator for FPGA/PCIe | 100 MHz PCIe refclk from the slot + a local oscillator (frequency readable at BAR0+0x3C) | driver `xi_device_get_ref_clk_freq` |
 
-Driver-side input routing (verified, doc 11 §3): Component Y/Pb/Pr → Ain4/5/6 (sync from SYNC2), CVBS → Ain11,
+Driver-side input routing (verified, doc 11 §2): Component Y/Pb/Pr → Ain4/5/6 (sync from SYNC2), CVBS → Ain11,
 S-video Y/C → Ain10/Ain12. The ADV7842 → FPGA bus runs `OP_FORMAT_SEL=0x42` (36-bit 4:4:4 SDR, 12 bits/channel).
 
 Verified on hardware (2026-11-19, two cards, product 0x104 rev A, firmware 0x10022): the Component inputs on the
 breakout are live (green = Ain4, blue = Ain5); on-board memory 256 MB (BAR0+0x28 = 0x10000000); reference clock
 187.5 MHz (BAR0+0x3C = 0x0B2D05E0); 8 framestore slots; core temperature ≈ 78–81 °C idle. The inputs behave as
-AC-coupled with a weak internal pull (clamp-off resting level, doc 12 §4.5).
+AC-coupled with a weak internal pull (clamp-off resting level, doc 13 §2).
 
-Still unverified: coupling-capacitor value and location (Q35); exact DRAM type (no MIG strings exposed).
+Still unverified: coupling-capacitor value and location (doc 09 Q6).
 
 ## PCIe
 
@@ -70,27 +70,3 @@ bracket audio in ──► codec (WM8731/CL1026) ──► I2S ──► FPGA
 
 The CP path at 1×1 (non-decimated) with DPP bypass is, functionally, three synchronous 12-bit ADCs with
 programmable clamp and gain and no video processing. See `03-adv7842-raw-adc-path.md`.
-
-## Why the multi-chip architecture (receiver chip → FPGA, separate audio codec)
-
-On the Pro Capture HDMI, the ADV7842 **is** the HDMI receiver: HDMI goes straight into it, as do the analog video
-inputs, and it hands the FPGA a parallel pixel bus plus I2S. The family as a whole uses different front-ends behind
-the same FPGA design:
-
-- ADV7842 (HDMI + analog), ADV7611/7619 (HDMI only)
-- GV7601 (SDI)
-- on the 4K+ models, HDMI received directly in the FPGA's transceivers (`xilinxhdmi`)
-
-Reasons for this split (engineering judgement, consistent with the driver structure):
-
-- **The ADV7842 has no analog audio ADC.** Its audio block only extracts audio from HDMI (I2S/S/PDIF/DSD out,
-  datasheet). The bracket's analog line-in therefore needs a separate codec (WM8731/CL1026), which also feeds the
-  FPGA over I2S.
-- **The HDMI receiver function is hard to do in an FPGA:** TMDS equalisation and clock recovery, **HDCP keys**
-  (a licensed key set that receiver ASICs ship pre-programmed), EDID/DDC/hot-plug, deep colour, InfoFrames. The
-  ADV7842 adds a 10-bit 3D-comb composite decoder with TBC and a 170 MHz graphics digitiser. Building all of that
-  in an XC7A35T would cost far more logic, licensing and validation than a ~$10 receiver chip.
-- **What the FPGA is for** is what no off-the-shelf receiver does: the DDR framestore, scaling/CSC/deinterlacing,
-  multiple output streams, low-latency partial-frame DMA, PCIe, timestamps, and mixing audio from several sources.
-  The front-end/back-end split lets one FPGA design and one driver core (`xi_front_end_*` "feops" interface) serve
-  ~20 card models: only the front-end chip and a small wrapper differ.

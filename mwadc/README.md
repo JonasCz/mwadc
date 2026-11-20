@@ -1,18 +1,14 @@
 # mwadc
 
-Windows test tool for raw ADC capture through the stock Magewell Pro Capture HDMI driver: ADV7842 and
-FPGA register access via the driver's hidden KS properties, HDMI-donor / prime-and-hold / donor-free
-experiments, explicit-slot capture, and offline analysis.
-
-Documentation, test plan and next steps: [`../docs/12-test-tooling-and-next-steps.md`](../docs/12-test-tooling-and-next-steps.md).
+Raw ADC capture with the Magewell Pro Capture HDMI on its stock Windows driver: ADV7842 and FPGA register access through
+the driver's hidden KS properties, the capture sequence (no external sync), explicit-slot frame reads, and export for
+vhs-decode. Documentation: [`../docs/12-mwadc.md`](../docs/12-mwadc.md).
 
 ```
-scripts\build.cmd                 # Windows: builds dist\mwadc.exe, stages LibMWCapture.dll
+scripts\build.cmd                         # Windows: builds dist\mwadc.exe, stages LibMWCapture.dll
 dist\mwadc.exe list
-dist\mwadc.exe probe              # read-only bring-up
-dist\mwadc.exe i2c-scan           # read-only: free I2C addresses (docs/11 §19)
-dist\mwadc.exe map-alias test     # route E RAM test, puts everything back
-scripts/check.sh                  # macOS/Linux: Windows type-check + unit tests
-cargo run -- plan 40M 64M         # any OS
-cargo run -- analyze <session>    # any OS
+dist\mwadc.exe -b 0 probe                 # read-only survey
+dist\mwadc.exe -b 0 capture --seconds 10  # capture, then restore the card
+dist\mwadc.exe export <session>           # per-channel .s16 (any OS)
+scripts/check.sh                          # macOS/Linux: Windows type-check + unit tests
 ```

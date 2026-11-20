@@ -1,4 +1,4 @@
-//! Map aliasing (docs/11 §19): fake the STDI readbacks the Magewell lib uses to decide
+//! Map aliasing (docs/11 §3): fake the STDI readbacks the Magewell lib uses to decide
 //! "signal present" for Component, by moving the ADV7842 CP map to another I2C address and
 //! putting the EDID map (plain RAM) at the CP's old address.
 //!
@@ -107,21 +107,6 @@ impl FakeSync {
     }
 }
 
-/// Parse `FROM,TO` (8-bit addresses, even) for the scan.
-pub fn parse_range(s: &str) -> Result<(u8, u8)> {
-    let (a, b) = s.split_once(',').context("range wants FROM,TO, e.g. 0x40,0x7E")?;
-    let (a, b) = (crate::cli::parse_u8(a)?, crate::cli::parse_u8(b)?);
-    if a > b {
-        bail!("range start {a:#x} is above end {b:#x}");
-    }
-    Ok((a & !1, b & !1))
-}
-
-/// First of `candidates` that is not in `taken`.
-pub fn pick_free(candidates: &[u8], taken: &[u8]) -> Option<u8> {
-    candidates.iter().copied().find(|c| !taken.contains(c))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,13 +154,5 @@ mod tests {
         let d = decode(0xC0, 0x1A, 0x0C, 0xF9, 0x07, 0x4A).unwrap();
         assert!(d.interlaced);
         assert_eq!(d.frame_lines, 525 * 2 + 1);
-    }
-
-    #[test]
-    fn ranges() {
-        assert_eq!(parse_range("0x40,0x7F").unwrap(), (0x40, 0x7E));
-        assert!(parse_range("0x50,0x40").is_err());
-        assert_eq!(pick_free(&[0x46, 0x42], &[0x46]), Some(0x42));
-        assert_eq!(pick_free(&[0x46], &[0x46]), None);
     }
 }

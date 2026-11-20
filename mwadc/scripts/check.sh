@@ -6,4 +6,4 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo check --target x86_64-pc-windows-msvc
 cargo test
-echo "ok: Windows type-check and portable tests pass (plan/analyze also run here)"
+echo "ok: Windows type-check and portable tests pass (export also runs here)"

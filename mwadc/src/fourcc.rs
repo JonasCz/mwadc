@@ -1,10 +1,9 @@
-//! Capture pixel formats and how to pull sample fields out of a pixel.
+//! Capture pixel formats and where each ADC's samples sit in the pixel word (measured, docs/11 §5).
 //!
-//! The exact packing of RG10/Y16 on this card is unknown (doc 09 Q15). Fields are therefore
-//! named by bit position, and `analyze` prints per-bit activity so the packing can be read off
-//! a real capture.
+//! RG10: one little-endian 32-bit word per sample instant, 2:10:10:10 with bits 31:30 always 1.
+//! ADC0 is in bits 10-19, ADC1 in 20-29, ADC2 in 0-9. ADC1/ADC2 arrive with 2x scale and their
+//! lowest bit always 0. Y16: ADC0 only, 10 bits MSB-aligned in 16.
 
-use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 pub const fn fourcc(s: &[u8; 4]) -> u32 {
@@ -14,13 +13,7 @@ pub const fn fourcc(s: &[u8; 4]) -> u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Format {
     Y16,
-    Grey,
-    Rgb24,
-    Bgr24,
-    Rgba,
-    Bgra,
     Rgb10,
-    Bgr10,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -35,71 +28,34 @@ const fn f(name: &'static str, lsb: u32, bits: u32) -> Field {
 }
 
 impl Format {
-    pub fn parse(s: &str) -> Result<Format> {
-        Ok(match s.to_ascii_lowercase().as_str() {
-            "y16" => Format::Y16,
-            "grey" | "gray" | "y8" | "y800" => Format::Grey,
-            "rgb24" | "rgb" => Format::Rgb24,
-            "bgr24" | "bgr" => Format::Bgr24,
-            "rgba" => Format::Rgba,
-            "bgra" => Format::Bgra,
-            "rgb10" | "rg10" => Format::Rgb10,
-            "bgr10" | "bg10" => Format::Bgr10,
-            _ => bail!("unknown format '{s}' (y16, grey, rgb24, bgr24, rgba, bgra, rgb10, bgr10)"),
-        })
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Format::Y16 => "y16",
-            Format::Grey => "grey",
-            Format::Rgb24 => "rgb24",
-            Format::Bgr24 => "bgr24",
-            Format::Rgba => "rgba",
-            Format::Bgra => "bgra",
             Format::Rgb10 => "rgb10",
-            Format::Bgr10 => "bgr10",
         }
     }
 
     pub fn fourcc(self) -> u32 {
         match self {
             Format::Y16 => fourcc(b"Y16 "),
-            Format::Grey => fourcc(b"GREY"),
-            Format::Rgb24 => fourcc(b"RGB "),
-            Format::Bgr24 => fourcc(b"BGR "),
-            Format::Rgba => fourcc(b"RGBA"),
-            Format::Bgra => fourcc(b"BGRA"),
             Format::Rgb10 => fourcc(b"RG10"),
-            Format::Bgr10 => fourcc(b"BG10"),
         }
     }
 
     pub fn bytes_per_pixel(self) -> usize {
         match self {
-            Format::Grey => 1,
             Format::Y16 => 2,
-            Format::Rgb24 | Format::Bgr24 => 3,
-            Format::Rgba | Format::Bgra | Format::Rgb10 | Format::Bgr10 => 4,
+            Format::Rgb10 => 4,
         }
     }
 
-    /// True if the format carries all three CP channels (A/B/C = ADC0/1/2 in graphics mode).
-    pub fn is_rgb(self) -> bool {
-        !matches!(self, Format::Y16 | Format::Grey)
-    }
-
-    /// Sample fields within the little-endian pixel word, by position (not by colour name).
+    /// Sample fields within the little-endian pixel word, named by ADC.
     pub fn fields(self) -> &'static [Field] {
-        const W16: &[Field] = &[f("w16", 0, 16)];
-        const B0: &[Field] = &[f("b0", 0, 8)];
-        const B012: &[Field] = &[f("b0", 0, 8), f("b1", 8, 8), f("b2", 16, 8)];
-        const TEN: &[Field] = &[f("lo10", 0, 10), f("mid10", 10, 10), f("hi10", 20, 10)];
+        const Y16: &[Field] = &[f("adc0", 6, 10)];
+        const RG10: &[Field] = &[f("adc0", 10, 10), f("adc1", 20, 10), f("adc2", 0, 10)];
         match self {
-            Format::Y16 => W16,
-            Format::Grey => B0,
-            Format::Rgb24 | Format::Bgr24 | Format::Rgba | Format::Bgra => B012,
-            Format::Rgb10 | Format::Bgr10 => TEN,
+            Format::Y16 => Y16,
+            Format::Rgb10 => RG10,
         }
     }
 
@@ -135,10 +91,13 @@ mod tests {
 
     #[test]
     fn rg10_fields() {
-        let w = pixel_word(&[0xFF, 0x03, 0x00, 0x3C]);
+        // a word seen on the card: 0xc0c0000c -> adc0 0, adc1 12, adc2 12
+        let w = pixel_word(&0xC0C0_000Cu32.to_le_bytes());
         let fl = Format::Rgb10.fields();
-        assert_eq!(extract(w, &fl[0]), 0x3FF);
-        assert_eq!(extract(w, &fl[1]), 0);
-        assert_eq!(extract(w, &fl[2]), 0x3C0);
+        assert_eq!(extract(w, &fl[0]), 0);
+        assert_eq!(extract(w, &fl[1]), 12);
+        assert_eq!(extract(w, &fl[2]), 12);
+        let y = pixel_word(&(500u16 << 6).to_le_bytes());
+        assert_eq!(extract(y, &Format::Y16.fields()[0]), 500);
     }
 }

@@ -73,56 +73,18 @@ Worked examples (all internal, nothing connected):
 Limits: `CH1_FR_LL` ≤ 2047, `PLL_DIV_RATIO` ≤ 8191, F_LLC 12.8–170 MHz; keep HS in the tens-of-kHz range the PLL expects.
 UG-214 notes PLL_DIV_RATIO must be even in oversampling modes (not our case at 1×1).
 
-## 4. Register checklist for raw mode (to be validated on hardware)
+## 4. The recipe used
 
-IO map (0x40):
-- `0x01[3:0] PRIM_MODE = 0010` graphics; `0x00[5:0] VID_STD = 0x07` (auto graphics, as the driver uses).
-- `0x16/0x17` PLL_DIV_MAN_EN=1 + ratio (see above).
-- Output: `OP_FORMAT_SEL` for 36-bit 4:4:4 SDR (driver default for RGB mode writes IO 0x03 = 0x40-class values; confirm),
-  `OP_CH_SEL` channel order, no bit swapping, `TRI_PIX`/`TRI_LLC`/`TRI_SYNCS` = 0 (outputs enabled).
-- `0x05[3] DATA_BLANK_EN = 0` — the Magewell init writes IO 0x05 = 0x28 (blanking on); clear bit 3 (→ 0x20) so real
-  ADC samples are output during H/V blanking (needed for gapless capture through the stock FPGA, doc 11).
-- `0x15` tristate control, `0x19` LLC DLL phase (`LLC_DLL_EN`, `LLC_DLL_PHASE[4:0]`) — only for timing closure at the FPGA.
+The register set that works on the card (graphics mode, free-run, DPP bypass, CSC pass-through, real samples during
+blanking, AA filters off, manual gain 1.0, CP offsets, analog clamp switch) is listed in doc 12 §3 and implemented in
+`mwadc/src/adv7842.rs`. Points that differ from the datasheet reading:
 
-AFE map (0x4C):
-- `ADC_SWITCH_MAN=1`, `ADCx_SW_MAN` route the chosen Ain pins to ADC0/1/2; power ADC3 down (`PDN_ADC3`, `PDN_ADC_CLK3`, 0x00).
-- `AA_FILTER_EN0..2`: 0 (off) for maximum bandwidth, or on with the widest useful band for anti-aliasing at low sample rates.
+- The digital fine clamp (CP 0x6C–0x70) is irrelevant; the **analog voltage clamp** decides, switched by IO 0x30 bit 7
+  (undocumented on the ADV7842, `VOLTAGE_CLAMP_EN` on the ADV7604). Its behaviour per channel is in doc 13.
+- The CP offsets (0x77–0x7A) only latch when written as one 4-byte block.
+- Free-run delivers live ADC samples (`CP_DEF_COL_AUTO = 0`); nothing replaces them.
+- All 12 bits per channel reach the FPGA on the 36-bit bus; the stock firmware keeps 10 (doc 11 §5). Getting all 12
+  would need a custom FPGA bitstream.
 
-CP map (0x44):
-- `CP_FORCE_FREERUN=1`, `CP_DEF_COL_AUTO=0`, `CH1_FR_LL`, `CH1_F_RUN_THR`.
-- `DPP_BYPASS_EN, 0xBD[4] = 1` (only effective in non-decimated 1×1 modes — which graphics is).
-- Gain: `GAIN_MAN, 0x73[7] = 1`, `A_GAIN[9:0]` (0x73[5:0];0x74[7:4]), `B_GAIN`, `C_GAIN`; `AGC_MODE_MAN`/`AGC_FREEZE` (0x71/0x73) off.
-- Clamp: `CLMP_A_MAN, 0x6C[7]=1` + `CLMP_A[11:0]` (0x6C[3:0];0x6D — write in order, no other I2C in between), `CLMP_BC_MAN,
-  0x6C[6]` + `CLMP_B`/`CLMP_C` (0x6E–0x70), `CLMP_FREEZE, 0x6C[5]`. `IGNR_CLMP_VS_MAR_*` irrelevant when manual.
-- CSC: `MAN_CP_CSC_EN, 0x69[4]` = 1 with identity / or select "no CSC" so A/B/C pass straight through (verify readback
-  `CSC_COEFF_SEL_RB`).
-- Active window registers (0x26–0x29, 0xA5–0xA7, 0xAB/0xAC) matter only for DE; a custom bitstream ignores DE.
-
-Not needed: HDMI blocks (power down `CP_PWRDN`? no — CP must be up; power down HDMI RX/`XTAL_PDN` carefully, they share
-the crystal buffer; see UG-214 §3.x power modes).
-
-## 5. Known caveats / risks (see 09-open-questions.md)
-
-1. **Does the CP really emit live ADC data in forced free-run with `CP_DEF_COL_AUTO=0`?** UG-214 describes free-run as
-   "stable clock and predictable data"; the default-colour insertion is a separate, disable-able control, which implies
-   the data path stays connected. The v4l2 control `V4L2_CID_ADV_RX_FREE_RUN_COLOR_MANUAL` toggles 0xBF[2]. Must be tested.
-2. **Clamping on a signal without blanking.** The analog current clamps and the digital fine clamps are timed to the
-   (synthetic) back porch. With a continuous RF input the clamp loop would servo on random signal; use manual clamp values +
-   `CLMP_FREEZE`. The analog coarse clamp's behaviour when frozen needs measurement (DC drift / clipping). The RF from a VCR
-   head amp is AC-coupled and symmetric, so a midscale bias is what we want.
-   **Measured (doc 12 §4.5):** the digital clamp registers are irrelevant; the analog voltage clamp decides. Y/ADC0 gets a
-   bottom clamp (trough held ≈ 244 steps above the ADC floor, no artefacts, ≈ 780 steps usable); Pb/Pr get a mid-level clamp
-   that disturbs the signal. With the clamp off (IO 0x30 bit 7 = 0) every channel is clean and rests ≈ 22 % up its range
-   (≈ 444 steps symmetric swing).
-3. **Gain range.** `A_GAIN` etc. are 10-bit digital gains after the ADC; the analog gain is fixed-ish (AGC targets). VCR RF
-   tap levels (tens to a few hundred mV p-p) may need the external amplifier the vhs-decode project already uses.
-4. **Bits.** All 12 bits per channel appear on P[35:0] in 36-bit mode. (The stock Magewell firmware only DMAs ≤10-bit
-   formats; a custom bitstream gets all 12.) Measured on the stock path: RG10 gives Y/ADC0 10 bits; Pb and Pr arrive with
-   2× scale and the lowest bit always 0 (9 bits), doc 12 §4.5.
-5. **I2C map addresses.** Verified from the Magewell lib's init table: it programs the ADI defaults (CP=0x44, SDP=0x90,
-   AFE=0x4C, …), see doc 11 §3, which also lists every register the stock driver writes per input type.
-
-## 6. Alternative: SDP free-run (not useful)
-
-`SDP_FORCE_FREE_RUN, Addr 90 (SDP), 0xDD[0]` exists but the SDP output is always the decoded 4:2:2 stream; no raw tap.
-Documented here only so nobody re-investigates it.
+The SDP (composite decoder) has a free-run bit too (`SDP_FORCE_FREE_RUN`, SDP 0xDD[0]), but its output is always
+decoded 4:2:2: no raw tap.

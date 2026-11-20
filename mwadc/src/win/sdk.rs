@@ -25,21 +25,13 @@ pub const NOTIFY_AUDIO_FRAME_BUFFERED: u64 = 0x1000;
 pub const AUDIO_SAMPLES_PER_FRAME: usize = 192;
 pub const AUDIO_CHANNELS: usize = 8;
 
-pub const COLOR_UNKNOWN: i32 = 0;
 pub const COLOR_RGB: i32 = 1;
 pub const COLOR_YUV601: i32 = 2;
-pub const COLOR_YUV709: i32 = 3;
-pub const QUANT_UNKNOWN: i32 = 0;
 pub const QUANT_FULL: i32 = 1;
-pub const QUANT_LIMITED: i32 = 2;
 pub const SAT_UNKNOWN: i32 = 0;
 
 /// `INPUT_SOURCE(type, 0)`, type from `MWCAP_VIDEO_INPUT_TYPE`.
-pub const INPUT_HDMI: u32 = 0x01 << 8;
-pub const INPUT_VGA: u32 = 0x02 << 8;
 pub const INPUT_COMPONENT: u32 = 0x08 << 8;
-pub const INPUT_CVBS: u32 = 0x10 << 8;
-pub const INPUT_YC: u32 = 0x20 << 8;
 
 pub fn input_name(src: u32) -> String {
     let t = match src >> 8 {
@@ -53,17 +45,6 @@ pub fn input_name(src: u32) -> String {
         _ => "?",
     };
     format!("{t} ({src:#x})")
-}
-
-pub fn parse_input(s: &str) -> Result<u32> {
-    Ok(match s.to_ascii_lowercase().as_str() {
-        "hdmi" => INPUT_HDMI,
-        "vga" => INPUT_VGA,
-        "component" | "comp" => INPUT_COMPONENT,
-        "cvbs" | "composite" => INPUT_CVBS,
-        "yc" | "y/c" | "svideo" | "s-video" => INPUT_YC,
-        _ => crate::cli::parse_u32(s).with_context(|| format!("unknown input '{s}' (hdmi, component, cvbs, yc, vga, or a number)"))?,
-    })
 }
 
 pub fn state_name(s: i32) -> &'static str {
@@ -91,16 +72,6 @@ pub struct ChannelInfo {
     pub board_serial: [u8; 16],
     pub board_index: u8,
     pub channel_index: u8,
-}
-
-#[repr(C, packed)]
-#[derive(Clone, Copy, Default, Debug)]
-pub struct VideoCaps {
-    pub caps: u32,
-    pub max_input_width: u16,
-    pub max_input_height: u16,
-    pub max_output_width: u16,
-    pub max_output_height: u16,
 }
 
 #[repr(C, packed)]
@@ -138,25 +109,6 @@ pub struct SyncInfo {
 
 #[repr(C, packed)]
 #[derive(Clone, Copy, Default, Debug)]
-pub struct VideoTiming {
-    pub kind: u32,
-    pub pixel_clock: u32,
-    pub interlaced: u8,
-    pub sync_type: u8,
-    pub hs_polarity: u8,
-    pub vs_polarity: u8,
-    pub h_active: u16,
-    pub h_front_porch: u16,
-    pub h_sync_width: u16,
-    pub h_back_porch: u16,
-    pub v_active: u16,
-    pub v_front_porch: u16,
-    pub v_sync_width: u16,
-    pub v_back_porch: u16,
-}
-
-#[repr(C, packed)]
-#[derive(Clone, Copy, Default, Debug)]
 pub struct TimingSettings {
     pub aspect_x: u16,
     pub aspect_y: u16,
@@ -166,78 +118,6 @@ pub struct TimingSettings {
     pub cy: u16,
     pub cx_total: u16,
     pub clamp_pos: u8,
-}
-
-#[repr(C, packed)]
-#[derive(Clone, Copy, Default, Debug)]
-pub struct ComponentStatus {
-    pub sync_info: SyncInfo,
-    pub tri_level_sync: u8,
-    pub video_timing: VideoTiming,
-    pub timing_settings: TimingSettings,
-}
-
-#[repr(C, packed)]
-#[derive(Clone, Copy, Default, Debug)]
-pub struct HdmiVideoTiming {
-    pub interlaced: u8,
-    pub frame_duration: u32,
-    pub h_sync_width: u16,
-    pub h_front_porch: u16,
-    pub h_back_porch: u16,
-    pub h_active: u16,
-    pub h_total: u16,
-    pub f0_v_sync_width: u16,
-    pub f0_v_front_porch: u16,
-    pub f0_v_back_porch: u16,
-    pub f0_v_active: u16,
-    pub f0_v_total: u16,
-    pub f1_v_sync_width: u16,
-    pub f1_v_front_porch: u16,
-    pub f1_v_back_porch: u16,
-    pub f1_v_active: u16,
-    pub f1_v_total: u16,
-}
-
-#[repr(C, packed)]
-#[derive(Clone, Copy, Default, Debug)]
-pub struct HdmiStatus {
-    pub hdmi_mode: u8,
-    pub hdcp: u8,
-    pub bit_depth: u8,
-    pub pixel_encoding: i32,
-    pub vic: u8,
-    pub it_content: u8,
-    pub is_3d: u8,
-    pub structure_3d: u8,
-    pub sbs_half_subsampling: u8,
-    pub video_timing: HdmiVideoTiming,
-}
-
-/// `MWCAP_INPUT_SPECIFIC_STATUS`: the union is 56 bytes (component status is the largest);
-/// the slack only guards against a larger struct in a future SDK.
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-pub struct InputSpecificStatus {
-    pub valid: u8,
-    pub input_type: u32,
-    pub data: [u8; 56],
-    _slack: [u8; 64],
-}
-
-impl Default for InputSpecificStatus {
-    fn default() -> Self {
-        InputSpecificStatus { valid: 0, input_type: 0, data: [0; 56], _slack: [0; 64] }
-    }
-}
-
-impl InputSpecificStatus {
-    pub fn component(&self) -> ComponentStatus {
-        unsafe { std::ptr::read_unaligned(self.data.as_ptr() as *const ComponentStatus) }
-    }
-    pub fn hdmi(&self) -> HdmiStatus {
-        unsafe { std::ptr::read_unaligned(self.data.as_ptr() as *const HdmiStatus) }
-    }
 }
 
 #[repr(C, packed)]
@@ -322,8 +202,6 @@ pub struct CaptureStatus {
 
 const _: () = {
     assert!(std::mem::size_of::<ChannelInfo>() == 224);
-    assert!(std::mem::size_of::<ComponentStatus>() == 56);
-    assert!(std::mem::size_of::<HdmiStatus>() == 47);
     assert!(std::mem::size_of::<CustomTiming>() == 27);
     assert!(std::mem::size_of::<BufferInfo>() == 13);
     assert!(std::mem::size_of::<FrameInfo>() == 64);
@@ -363,19 +241,14 @@ sdk_api! {
     fn MWOpenChannelByPath(*const u16) -> HChannel;
     fn MWCloseChannel(HChannel) -> ();
     fn MWGetChannelInfo(HChannel, *mut ChannelInfo) -> i32;
-    fn MWGetVideoCaps(HChannel, *mut VideoCaps) -> i32;
     fn MWGetVideoInputSourceArray(HChannel, *mut u32, *mut u32) -> i32;
     fn MWGetInputSourceScan(HChannel, *mut u8) -> i32;
     fn MWSetInputSourceScan(HChannel, u8) -> i32;
-    fn MWGetAVInputSourceLink(HChannel, *mut u8) -> i32;
     fn MWGetVideoInputSource(HChannel, *mut u32) -> i32;
     fn MWSetVideoInputSource(HChannel, u32) -> i32;
-    fn MWGetInputSpecificStatus(HChannel, *mut InputSpecificStatus) -> i32;
     fn MWGetVideoSignalStatus(HChannel, *mut VideoSignalStatus) -> i32;
     fn MWSetVideoInputColorFormat(HChannel, i32) -> i32;
     fn MWSetVideoInputQuantizationRange(HChannel, i32) -> i32;
-    fn MWSetVideoAutoHAlign(HChannel, u8) -> i32;
-    fn MWSetVideoSamplingPhaseAutoAdjust(HChannel, u8) -> i32;
     fn MWSetCustomVideoTiming(HChannel, *mut CustomTiming) -> i32;
     fn MWGetCustomVideoTimingsCount(HChannel, *mut u32) -> i32;
     fn MWGetCustomVideoTimings(HChannel, *mut CustomTimingArray) -> i32;
@@ -396,7 +269,6 @@ sdk_api! {
     fn MWGetVideoBufferInfo(HChannel, *mut BufferInfo) -> i32;
     fn MWGetVideoFrameInfo(HChannel, u8, *mut FrameInfo) -> i32;
     fn MWGetVideoCaptureStatus(HChannel, *mut CaptureStatus) -> i32;
-    fn MWGetDeviceTime(HChannel, *mut i64) -> i32;
     fn MWCaptureVideoFrameToVirtualAddressEx(
         HChannel, i32, *mut u8, u32, u32, u8, u64, u32, i32, i32,
         u32, i32, u64, *const c_void, i32,
@@ -529,7 +401,7 @@ macro_rules! get {
     }};
 }
 
-#[allow(dead_code)] // kept for route A/B experiments (custom timings, analog auto-adjust)
+
 impl Channel {
     pub fn open(index: i32) -> Result<Channel> {
         let n = channel_count();
@@ -549,14 +421,8 @@ impl Channel {
         check(unsafe { (api().MWGetChannelInfo)(self.h, &mut ci) }, "MWGetChannelInfo")?;
         Ok(ci)
     }
-    pub fn video_caps(&self) -> Result<VideoCaps> {
-        get!(self, MWGetVideoCaps, VideoCaps)
-    }
     pub fn signal(&self) -> Result<VideoSignalStatus> {
         get!(self, MWGetVideoSignalStatus, VideoSignalStatus)
-    }
-    pub fn input_specific(&self) -> Result<InputSpecificStatus> {
-        get!(self, MWGetInputSpecificStatus, InputSpecificStatus)
     }
     pub fn buffer_info(&self) -> Result<BufferInfo> {
         get!(self, MWGetVideoBufferInfo, BufferInfo)
@@ -571,18 +437,11 @@ impl Channel {
         let v: u8 = get!(self, MWGetInputSourceScan, u8)?;
         Ok(v != 0)
     }
-    pub fn av_link(&self) -> Result<bool> {
-        let v: u8 = get!(self, MWGetAVInputSourceLink, u8)?;
-        Ok(v != 0)
-    }
     pub fn custom_timing_count(&self) -> Result<u32> {
         get!(self, MWGetCustomVideoTimingsCount, u32)
     }
     pub fn temperature(&self) -> Result<u32> {
         get!(self, MWGetTemperature, u32)
-    }
-    pub fn device_time(&self) -> Result<i64> {
-        get!(self, MWGetDeviceTime, i64)
     }
     pub fn frame_info(&self, slot: u8) -> Result<FrameInfo> {
         let mut v = FrameInfo::default();
@@ -605,10 +464,6 @@ impl Channel {
     pub fn set_input_color(&self, color: i32, quant: i32) -> Result<()> {
         check(unsafe { (api().MWSetVideoInputColorFormat)(self.h, color) }, "MWSetVideoInputColorFormat")?;
         check(unsafe { (api().MWSetVideoInputQuantizationRange)(self.h, quant) }, "MWSetVideoInputQuantizationRange")
-    }
-    pub fn set_analog_auto(&self, auto_h_align: bool, auto_phase: bool) -> Result<()> {
-        check(unsafe { (api().MWSetVideoAutoHAlign)(self.h, auto_h_align as u8) }, "MWSetVideoAutoHAlign")?;
-        check(unsafe { (api().MWSetVideoSamplingPhaseAutoAdjust)(self.h, auto_phase as u8) }, "MWSetVideoSamplingPhaseAutoAdjust")
     }
     pub fn set_custom_timing(&self, t: &CustomTiming) -> Result<()> {
         let mut t = *t;

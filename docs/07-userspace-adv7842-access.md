@@ -1,45 +1,51 @@
-# 07 — Driving the ADV7842 from userspace with the stock firmware
+# 07 — Register access from userspace with the stock driver
 
-Purpose: validate the raw-ADC register recipe (doc 03) **before** writing any FPGA code, using the diagnostic
-I2C ioctl that the Magewell Linux driver already provides.
+The stock driver exposes the card's I2C bus (ADV7842) and its FPGA registers to unprivileged userspace, on Linux as
+private ioctls and on Windows as hidden KS properties. Everything in doc 11 runs through these; the signed driver is
+never modified.
 
-Sources: `public/mw-procapture-extension-private.h`, `v4l2.c` ioctl routing, closed-lib symbols
-`xi_driver_i2c_read_regs / i2c_write_regs → xi_i2c_master_read_regs/write_regs`, Linux `adv7842.c` for the
-sub-map address scheme.
+## 1. Windows: hidden KS properties (verified in `MWProCapture.sys`, used by `mwadc`)
 
-## 1. The diagnostic ioctls
+Property set **`{3A45B930-FF5C-42AA-A5A2-43771B93EBEF}`** (`MWCAP_PROPSETID_FILTER`) on the channel's device interface,
+sent with `DeviceIoControl(IOCTL_KS_PROPERTY)` (or `IKsControl::KsProperty`), Flags = GET (1) or SET (2). Besides the
+public IDs 0–76 it has hidden IDs:
 
-```c
-// public/mw-procapture-extension-private.h  (ioctl type 'P', enum starts at 1:
-// GET_I2C_REGISTER_NUM = 22, SET = 23, GET_GSPI = 24, SET_GSPI = 25)
-// Verified codes (mw_stream_ioctl in the closed lib): GET 0xC0125016, SET 0x40125017 — struct is #pragma pack(1), 18 bytes.
-typedef struct _MWCAP_DEVICE_I2C_S {
-    int   iChannel;
-    BYTE  byDevAddr;     // 8-bit (write) address, as the lib itself uses: IO 0x40, CP 0x44, AFE 0x4C, SDP 0x90 …
-    BYTE  byRegAddr;     // 8-bit sub-address
-    int   iSize;         // bytes
-    BYTE *pData;
-} MWCAP_DEVICE_I2C_S;
-#define MWCAP_IOCTL_GET_I2C_REGISTER_ID  _IOWR('P', GET_I2C_REGISTER_NUM, MWCAP_DEVICE_I2C_S)
-#define MWCAP_IOCTL_SET_I2C_REGISTER_ID  _IOW ('P', SET_I2C_REGISTER_NUM, MWCAP_DEVICE_I2C_S)
+| ID | Request after the 24-byte KSPROPERTY | Data | Function |
+|---|---|---|---|
+| **0x40000005** | `u32 channel; u8 dev8; u8 reg` | ≥ 1 byte, at most 256 − reg | ADV7842 I2C read (GET) / write (SET) through the card's I2C master |
+| **0x40000006** | `u32 offset` | u32 | BAR0 register read / write. **No bounds check**: a bad offset can crash Windows; `mwadc` reads only offsets the driver itself reads and never writes |
+| 0x40000007 | `u32 cs; u16 reg` | u16 | GSPI register |
+| 0x40000001/2/4/8 | offset words | bytes | the card's ID/authentication EEPROM. **Do not write** |
 
-typedef struct _MWCAP_DEVICE_GSPI_S { DWORD dwChipSelects; WORD wRegAddr; WORD wData; } MWCAP_DEVICE_GSPI_S;
-#define MWCAP_IOCTL_GET_GSPI_REGISTER_ID _IOWR('P', GET_GSPI_REGISTER_NUM, MWCAP_DEVICE_GSPI_S)
-#define MWCAP_IOCTL_SET_GSPI_REGISTER_ID _IOW ('P', SET_GSPI_REGISTER_NUM, MWCAP_DEVICE_GSPI_S)
-```
+Confirmed on hardware: works from a non-elevated process on a second handle opened next to the SDK's; channel field 0.
+This I2C path never reports a NACK (absent addresses read 0x00), and one write takes ≈ 317 µs.
 
-Issued on `/dev/videoN` (same path as all `'X'`/`'P'` ioctls: `xi_ioctl → mw_stream_ioctl`). No privilege check beyond
-opening the node. They go straight to the FPGA I2C master at BAR0+0xC0, i.e. to the same bus the firmware uses for the
-ADV7842. Caveat: the closed lib's own ADV7842 state machine keeps running (input detection, CP auto-graphics). The exact
-list of registers it re-writes at run time — and the ones it never touches (free-run, DPP bypass, AA filters, manual
-clamp) — is in doc 11 §3. Select the input first, disable input scanning (`MWSetInputSourceScan(FALSE)`), then write.
+Driver settings that Linux sets by ioctl are registry values on Windows, read at device start, under
+`HKLM\SYSTEM\CurrentControlSet\Services\ProCapture\Pro Capture HDMI\Board N, Channel 0` (`InputSourceScan`,
+`EnableHPSyncMeter`, `FrameDurationChangeThreshold`, `VideoSyncSliceLevel`, …). `mwadc` needs none of them.
 
-## 2. ADV7842 I2C map addresses
+## 2. Linux: private ioctls (verified in the closed lib)
 
-The ADV7842 is a multi-map device: the IO map lives at the chip's hardware address (0x20 or 0x21 7-bit depending on
-the ALSB pin; Linux default 0x20 → 8-bit 0x40); all other maps are at addresses *programmed* into IO registers:
+Issued on `/dev/videoN`, no privilege check beyond opening the node:
 
-| IO reg | map | Linux-driver default (8-bit) |
+| ioctl | Code | Argument |
+|---|---|---|
+| `GET_I2C_REGISTER` | **0xC0125016** | packed `{int channel; u8 dev8; u8 reg; int size; u8 *data}` (18 bytes) |
+| `SET_I2C_REGISTER` | **0x40125017** | same |
+| `GET/SET_GSPI_REGISTER` | 0xC0085018 / 0x40085019 | `{u32 cs; u16 reg; u16 data}` |
+| `GET/SET_ENABLE_HD_SYNC_METER` | 0x80015005 / 0x80015006 | u8 |
+| `GET/SET_FRAME_DURATION_CHANGE_THRESHOLD` | 0x80045007 / 0x40045008 | u32 (100 ns units) |
+
+BAR0 is reachable on Linux through `mmap` of `/sys/bus/pci/devices/<bdf>/resource0` as root (blocked under kernel
+lockdown).
+
+## 3. ADV7842 I2C map addresses
+
+The IO map sits at the chip's hardware address (8-bit 0x40); every other map's address is programmed into IO 0xF1–0xFE.
+Magewell programs the ADI defaults (init table `g_regItemsInit`, confirmed on hardware), so UG-214's "Addr 44 (CP)"
+notation can be used directly with 8-bit addresses:
+
+| IO reg | Map | Address |
 |---|---|---|
 | 0xF1 | SDP | 0x90 |
 | 0xF2 | SDP_IO | 0x94 |
@@ -53,43 +59,8 @@ the ALSB pin; Linux default 0x20 → 8-bit 0x40); all other maps are at addresse
 | 0xFD | CP | 0x44 |
 | 0xFE | VDP | 0x48 |
 
-**Verified from the lib's init table (`g_regItemsInit`, doc 11 §3): Magewell programs exactly the defaults above**, so
-UG-214's "Addr 44 (CP)" notation can be used directly with the ioctl. Confirmed on hardware (Windows hidden property
-0x40000005, 2026-11-19): 11/11 map addresses at the defaults, from a non-elevated process. This I2C path never reports a
-NACK (absent addresses read 0x00), and one write takes ≈ 317 µs (the FPGA's I2C master).
+Moving maps is what the capture sequence uses (doc 11 §3). The IO map cannot move, so a wrong move can always be undone
+through it; IO 0xFF[7] (`MAIN_RESET`) or a power cycle restores the defaults as a last resort.
 
-## 3. Proof-of-concept plan (stock bitstream, no flashing)
-
-> **Superseded in part by doc 11.** Reverse engineering showed: the Pro Capture HDMI offers Component/Y-C/CVBS but
-> **not VGA**; a free-running ADV7842 is only accepted as a "signal" in VGA mode with the private HD-sync-meter
-> option; and frames must be read by **explicit framestore slot index** to avoid the No-signal/Locking placeholder
-> images. Use the recipes in doc 11 §7 (route B: unmodified driver + sync donor; route A: 4-byte lib patch, no
-> external signal). The steps below remain valid as a characterization sequence.
-
-Goal: see live ADC samples from an analog input with the CP free-running at a chosen rate, captured through the
-normal V4L2 path as RGB 4:4:4 8-bit (or P210 10-bit) frames.
-
-1. Driver + SDK installed; `mwcap-info` shows the card; select the analog input (VGA/component or CVBS) with
-   `MWSetInputSource` / `mwcap-control`.
-2. Read back IO 0x00/0x01 (VID_STD/PRIM_MODE) and the map addresses; dump CP 0xFF (status) and 0xBF.
-3. Program graphics mode with a custom timing the stock FPGA accepts (e.g. "1024×768 @ ~50 Hz" at 40 MHz LLC:
-   `PLL_DIV_RATIO = 1431`, `CH1_FR_LL = 1024`, active window registers set so the FPGA sees a sane DE: width 1024
-   → CP 0x26–0x29; height ~768 → 0xA5–0xA7, 0xAB/0xAC). The stock pipeline needs DE/HS/VS to look like a VGA mode,
-   so for the PoC keep DE active over most of the line (blanking samples are lost; fine for a test).
-4. Force free-run, disable default colour, bypass DPP, manual gain/clamp, AA filter off (register list in doc 03).
-5. Set the capture format to RGB 4:4:4 (`MWCAP_FOURCC_RGB24/RGBA`) or `P210`, grab frames. Each pixel's R/G/B (or
-   Y/Cb/Cr) is a sample of ADC A/B/C; successive pixels are successive samples at F_LLC.
-6. Feed a known signal (function generator sine into the composite jack routed to ADC0 via `ADC0_SW_MAN = Ain11`, or an
-   RF tap) and check amplitude/linearity/spectrum of the sample stream; watch for clamp-induced DC steps per line.
-
-Outcomes this settles: free-run data path (Q1 in doc 09), clamp behaviour (Q2), achievable LLC range with the stock
-FPGA's input logic, which AIN pins the bracket connectors map to, and whether the Magewell lib fights the settings.
-
-Expected limitation: ≤10 bits and per-line blanking gaps because of the stock pipeline — not a capture device yet,
-but a complete characterization of the ADC path.
-
-## 4. Tool to write
-
-`tools/adv7842_i2c.py` (planned): thin Python `ioctl` wrapper (`fcntl.ioctl` + `struct`) exposing
-`rd(map, reg, n)` / `wr(map, reg, bytes)` with map names, plus a `freerun(fs_hz, ain=...)` helper that computes
-`CH1_FR_LL`/`PLL_DIV_RATIO` and applies the doc-03 recipe. Must read the IO 0xF1–0xFE map addresses at start.
+The lib keeps running its own ADV7842 state machine while we write registers; which registers it rewrites and which it
+never touches is listed in doc 11 §2. Keep input scanning off.
