@@ -72,7 +72,10 @@ reads.
    ADV7842 up for Component.
 2. Apply the raw recipe to the real CP while it is still at 0x44 (doc 12 §3): ADC routing, graphics mode, free-run
    (`CP_FORCE_FREERUN`, `CH1_FR_LL`, line count), PLL_DIV = line width, `DATA_BLANK_EN = 0`, DPP bypass, AA filters
-   off, manual gain 1.0, CP offsets, analog clamp on/off.
+   off, manual gain 1.0, CP offsets, analog clamp on/off, and `INTERLACED` (CP 0x91[6]) = 0. With a real signal on
+   a Component jack (e.g. composite on Y, sync on green) the lib detects it in step 1 (PAL: 864 × 625, 25 Hz) and
+   sets `INTERLACED`; the free-running CP then produces fields and the FPGA input writer never completes a
+   progressive frame: no frames at all, the card looks armed and locked (found 2026-11-20 with a DVD player on Y).
 3. IO 0xFD = 0x46 (CP map moves), then IO 0xFA = 0x44 (EDID map onto the CP's old address). Order matters: two maps
    must never share an address. This I2C path reports no NACKs, so a free address cannot be probed; 0x46 is no ADV7842
    default and worked.

@@ -182,3 +182,31 @@ its images further up.
 - **S-video and CVBS jacks** (routing in §2) are untested: the board may filter these SD inputs (their idle noise is
   lower, 0.6 vs 1.5 codes), and their clamp behaviour may differ. A mini-DIN → 2 × RCA adapter into the Component Y
   and Pr jacks avoids both questions for raw S-video capture.
+
+## 9. First real signal: composite video on Component Y (2026-11-20)
+
+A DVD player's composite output (PAL, 75 Ω) on the Component Y jack of board 0, ADC0 = Ain4, 40 MSPS, default
+offsets (A 0x18F), gain 1.0, AA off. Sessions `20261120-151403` (clamp off, just armed), `-151608` (clamp off, 90 s
+settle), `-151755` (clamp on).
+
+| | Clamp off, fresh | Clamp off, 90 s settled | Clamp on |
+|---|---|---|---|
+| Sync tip (code) | 207, drifting down | 151 | 207.9, constant |
+| Blanking (code) | 402 | 344 | 402.5 |
+| Sync amplitude | 195 codes | 193 codes | 195 codes |
+| Blanking sd over 2–3 s | 1.3 | 1.6 | 0.39 |
+| Line-to-line blanking change, rms | 0.41 | 0.40 | 0.39 (max 2.4 over 29 000 lines: no jumps) |
+| Extremes (saturated chroma) | 101 … 1022 | 92 … 926 | 133 … 953 |
+
+- **Waveform:** correct PAL: line period 2559.8 samples (15.626 kHz), half-line equalising pulses, burst at 4.43 MHz
+  (+40 dB over the noise floor); a 1 V p-p video signal spans ≈ 600 codes from sync tip to peak white (≈ 9.2 bits).
+- **Input full scale:** 0.3 V of sync = 195 codes, i.e. ≈ 650 codes/V, so 1024 codes ≈ **1.57 V p-p** at the jack
+  (`range=normal`; assumes the player's nominal 300 mV sync into 75 Ω).
+- **Clamp off with a large MHz signal:** the level keeps settling (−56 codes in 90 s, a slow exponential-looking drift
+  like the no-signal settling of §3; the no-signal rest of this pin was not measured in the same session); no rail collapse and no change in sync amplitude. Settled mean 364, blanking 344.
+- **Clamp on:** on composite it behaves as the sync-tip clamp it is designed to be: tip held to 0.1 code, the cleanest
+  blanking of the three. None of the clamp-on jumps of doc 14 §5a appeared (2 s).
+- **Crosstalk** Y → Pr/Pb (jacks idle, coherence-weighted): at 15.6 kHz −81/−73 dB, 1 MHz −68/−65 dB, 4.43 MHz
+  −55/−46 dB. Pb (adjacent to Y on ADC2) picks up the most.
+- **Driver detection:** a real sync on Y is detected by the stock driver when Component is selected (864 × 625, 25 Hz),
+  which leaves the CP in interlaced mode; the recipe now clears it (doc 11 §3).

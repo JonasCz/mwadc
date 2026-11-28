@@ -1,6 +1,6 @@
 # 12 — `mwadc`: the capture tool
 
-`mwadc/` is a Rust workspace that captures raw ADC samples with the stock Magewell driver on Windows, using the
+mwadc (<https://github.com/JonasCz/mwadc>, mirrored into MISRC-GUI as `third_party/mwadc/`) is a Rust workspace that captures raw ADC samples with the stock Magewell driver on Windows, using the
 sequence of doc 11 §3. Analog behaviour and the choice of clamp mode are in doc 13. GPL-3.0-or-later.
 
 | Crate | Output | Contents |
@@ -17,9 +17,11 @@ Only the Windows driver path exists (`core/src/win`). Magewell's Linux driver ha
 1. Rust with the MSVC toolchain (<https://rustup.rs>; needs the VS "Desktop development with C++" build tools).
 2. Magewell Pro Capture driver and the Capture SDK **runtime** (`MWCaptureRT.exe`, in the SDK installer's `Runtime`
    folder), which puts the release `LibMWCapture.dll` in System32. Nothing from the SDK is needed at build time.
-3. `mwadc\scripts\build.cmd` builds `dist\mwadc.exe` and copies the DLL next to it if found (or `cargo build --release`).
+3. `scripts\build.cmd` builds `dist\mwadc.exe` and copies the DLL next to it if found (or `cargo build --release`).
+   `scripts\build-all.ps1` also mirrors this repository into a MISRC-GUI checkout next to it
+   (`third_party/mwadc`) and builds the GUI, whose meson build compiles only `mwadc_ffi.dll` (README, "MISRC-GUI").
 
-On macOS/Linux, `mwadc/scripts/check.sh` type-checks the Windows build and runs the unit tests; `mwadc export` runs on
+On macOS/Linux, `scripts/check.sh` type-checks the Windows build and runs the unit tests; `mwadc export` runs on
 any OS.
 
 With more than one Magewell card, every hardware command needs `-b N` (the card's rotary-switch number, as `mwadc list`
@@ -97,6 +99,7 @@ Recipe on the real CP (all volatile; undone by the restore and the input re-sele
 | AFE 0x0C[4:0] | 0x1F (`range=normal`) or 0x00 (`wide`) | analog gain (doc 14 §3) |
 | IO 0x16/0x17 | PLL_DIV = line width | sample clock |
 | CP 0x8F/0x90, 0xAB/0xAC, 0xBF | CH1_FR_LL, line count, force free-run | CP timing from the crystal |
+| CP 0x91 bit 6 | 0 (progressive) | the lib sets it when it saw an interlaced signal on Component (doc 11 §3); an interlaced free run never completes a frame |
 | IO 0x02 | 0x12 | RGB in, RGB out: CSC pass-through |
 | IO 0x05 bit 3 | 0 | real samples during blanking |
 | CP 0xBD bit 4 | 1 | DPP bypass |
@@ -200,8 +203,9 @@ A 1 kHz tone recorded afterwards came out 1.50× and 1.62× larger, as predicted
   arming until after the stream stops, then RF-locked audio over a second stream: it must hold exactly
   RF samples × 48000 / rate samples from position 0).
 
-**MISRC-GUI** (`input/gui_mwadc.c`, Windows): loads `mwadc_ffi.dll` from next to `MISRC.exe` at startup. There is no
-build dependency, and the device is simply not listed without the DLL or a card.
+**MISRC-GUI** (`input/gui_mwadc.c`, Windows): loads `mwadc_ffi.dll` from next to `MISRC.exe` at startup. The GUI
+compiles against `ffi/include/mwadc.h` only (no link dependency); the meson build builds the DLL when `cargo` is
+found, and the device is simply not listed without the DLL or a card.
 
 - **Data path:** two ADCs feed the GUI's channels A and B in the hsdaoh 12-bit format (10-bit code − 512, × 4), with
   512-line frames (≈ 26 ms).

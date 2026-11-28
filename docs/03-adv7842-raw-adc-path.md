@@ -77,7 +77,7 @@ UG-214 notes PLL_DIV_RATIO must be even in oversampling modes (not our case at 1
 
 The register set that works on the card (graphics mode, free-run, DPP bypass, CSC pass-through, real samples during
 blanking, AA filters off, manual gain 1.0, CP offsets, analog clamp switch) is listed in doc 12 §3 and implemented in
-`mwadc/src/adv7842.rs`. Points that differ from the datasheet reading:
+`core/src/adv7842.rs`. Points that differ from the datasheet reading:
 
 - The digital fine clamp (CP 0x6C–0x70) is irrelevant; the **analog voltage clamp** decides, switched by IO 0x30 bit 7
   (undocumented on the ADV7842, `VOLTAGE_CLAMP_EN` on the ADV7604). Its behaviour per channel is in doc 13.

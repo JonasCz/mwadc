@@ -143,7 +143,8 @@ swing (≈ 780 steps):
   | Clamp off | | | THD −53 dB |
 
 - **Jumps.** Rare steps in ADC0's level, up to 72 codes at gain 2 (9 events in 0.3 s), which never occur with the clamp
-  off. Not yet characterised (cause, rate against signal level, whether RF content triggers them).
+  off. Not yet characterised (cause, rate against signal level, whether RF content triggers them). None in 2 s of
+  composite video (doc 13 §9).
 - **ADC1/ADC2** get a mid-level clamp that keeps pushing on the signal, with per-line wander and glitch bursts (doc 13
   §3).
 
@@ -202,7 +203,7 @@ Measured on the card: the predicted and the recorded tone amplitude after calibr
 ## 7. Open points
 
 - The ENOB figures in §5b are derived from noise, not measured; a SINAD measurement with a clean RF tone is open.
-- The input full scale in volts has not been measured.
+- The input full scale in volts: ≈ 1.57 V p-p for 1024 codes (`range=normal`), from the sync of a composite source (doc 13 §9); not yet checked with a calibrated source.
 - Where exactly the B/C 2·v − 1024 transform happens (doc 09 Q7) is unknown.
 - The exact gain cap (≈ 3.9–4) is unconfirmed.
 - The anti-alias stop band above 12 MHz is unmeasured; it needs an RF source or a fast edge.

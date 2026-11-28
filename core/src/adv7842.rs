@@ -331,6 +331,9 @@ impl Recipe {
             Op::Seq { map: Map::Cp, reg: 0xAB, vals: vec![(lines >> 4) as u8, ((lines & 0x0F) << 4) as u8] },
             format!("CP_LCOUNT_MAX = {lines} lines per frame"),
         ));
+        // The lib sets INTERLACED when it detected an interlaced signal on Component (e.g. composite on Y)
+        // before we arm; an interlaced free run never completes the FPGA's progressive frame (docs/11 §3).
+        v.push(step(Op::Rmw { map: Map::Cp, reg: 0x91, mask: 0x40, val: 0x00 }, "INTERLACED = 0 (progressive free run)"));
         v.push(step(Op::Rmw { map: Map::Cp, reg: 0xBF, mask: 0x07, val: 0x01 }, "CP_FORCE_FREERUN = 1, CP_DEF_COL_AUTO = 0"));
 
         v.push(step(Op::Write { map: Map::Io, reg: 0x02, val: 0x12 }, "RGB full range in, RGB out (CSC pass-through)"));

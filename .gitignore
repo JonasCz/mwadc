@@ -1,30 +1,8 @@
-# Third-party vendor drops (SDKs, drivers, datasheets, binaries)
-/vendor/
-/usb-tb-blackmagic/vendor
-
-# Rust build output
-target/
-
-# Captured / generated data
-*.raw
-*.bin
-*.yuv
-*.cap
-*.log
-
-# Ghidra / reverse-engineering workspaces
-*.gpr
-*.rep/
-*.lock~
+/target
+/dist
+/sessions
+/docs/datasheets/
 
 # Python
 __pycache__/
 *.pyc
-.venv/
-
-# OS / editor
-.DS_Store
-.idea/
-.vscode/
-*.swp
-docs/datasheets/

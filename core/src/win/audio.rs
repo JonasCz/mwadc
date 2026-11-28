@@ -199,6 +199,8 @@ fn setup(index: i32) -> Result<(Channel, Event, u64, AudioFormat)> {
 }
 
 fn run(_inst: Arc<Instance>, index: i32, mut sink: Box<dyn AudioSink>, stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<AudioFormat>>) -> Result<AudioSummary> {
+    // Blocks come every 4 ms and the SDK holds only a few: boosted like the frame threads.
+    let _boost = super::stream::raise_priority("audio", "Capture", windows_sys::Win32::System::Threading::AVRT_PRIORITY_HIGH);
     let (ch, ev, notify, format) = match setup(index) {
         Ok(x) => x,
         Err(e) => {

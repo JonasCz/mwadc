@@ -1,22 +1,61 @@
-# magewell-raw-capture
+# mwadc
 
 Raw multi-channel ADC capture with a **Magewell Pro Capture HDMI** (PCIe; Artix-7 + Analog Devices ADV7842) on its
 **stock driver and firmware**, for [vhs-decode](https://github.com/oyvindln/vhs-decode) (FM RF from VCR head
-amplifiers, hi-fi audio RF, composite).
+amplifiers, hi-fi audio RF, composite). MISRC-GUI uses it as the Magewell capture source
+(`misrc_tools/misrc_gui/input/gui_mwadc.c`, doc 12 §7).
 
 - 3 synchronous channels × 10 bits, gapless, exactly 40 MSPS (up to ~100 MSPS for three channels, 160 MSPS for one),
-  frames up to 2048 × 2048 samples, plus the card's line-in audio, resampled onto the RF sample clock (exactly 48000 samples per 40 M RF samples, doc 12 §9).
+  frames up to 2048 × 2048 samples, plus the card's line-in audio, resampled onto the RF sample clock (exactly 48000
+  samples per 40 M RF samples, doc 12 §9).
 - No external sync signal, no driver patch, nothing flashed; works with the signed Windows driver from a normal user
   account. The trick: the ADV7842 free-runs as a raw digitizer, and the driver's lock check is satisfied by moving the
   chip's CP register map and putting fake sync readbacks in its EDID RAM (doc 11).
 - Usable RF swing on an unmodified card: ≈ 780 of 1024 steps on one channel, or ≈ 444 on every channel (doc 13).
 
+## Layout
+
+Rust workspace (Windows), GPL-3.0-or-later (`COPYING`):
+
+| Crate | Output |
+|---|---|
+| `core/` (`mwadc-core`) | library: recipe, `CaptureConfig`, `Device` (open/arm/restore), threaded `Stream`, calibration |
+| `cli/` (`mwadc`) | `mwadc.exe` |
+| `ffi/` (`mwadc-ffi`) | `mwadc_ffi.dll` + `ffi/include/mwadc.h` (C API, used by MISRC-GUI); `ffi/tests/c_smoke.c` hardware smoke test |
+
+`docs/` is the hardware and tool documentation (below), `tools/` has the WAV/label exporter, the interactive capture
+viewer and the reverse-engineering scripts.
+
+## Build
+
+Needs Rust with the MSVC toolchain (<https://rustup.rs>).
+
 ```
-mwadc\scripts\build.cmd
+scripts\build.cmd                         # Windows: builds the CLI, dist\mwadc.exe, stages LibMWCapture.dll
 dist\mwadc.exe list
-dist\mwadc.exe -b 0 capture --seconds 10             # 3 channels at 40 MSPS, clamp off
-dist\mwadc.exe export sessions\<time>_capture         # adc0.s16, adc1.s16, adc2.s16 for vhs-decode
+dist\mwadc.exe -b 0 probe                 # read-only survey
+dist\mwadc.exe -b 0 calibrate             # silent inputs: store per-input offsets/gains
+dist\mwadc.exe -b 0 capture --seconds 10  # capture, then restore the card (-o key=value: mwadc options)
+dist\mwadc.exe export <session>           # per-channel .s16 (any OS)
+scripts/check.sh                          # macOS/Linux: Windows type-check + unit tests
 ```
+
+At run time the Magewell driver and the Capture SDK runtime (`LibMWCapture.dll`) are needed; nothing from the SDK is
+needed to build.
+
+### MISRC-GUI
+
+This repository is developed here and mirrored into MISRC-GUI as `third_party/mwadc` (which is never edited there).
+With a MISRC-GUI checkout next to this one:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+```
+
+builds `dist\mwadc.exe`, mirrors this working tree (committed or not) into `..\MISRC-GUI\third_party\mwadc` (adding
+an `AGENTS.md`/`CLAUDE.md` there that points back here), and builds the GUI with `mwadc_ffi.dll` (MSYS2 UCRT64 meson,
+`-Dmwadc=enabled`; meson runs `scripts/meson-cargo.py`, which builds only the C API crate). Nothing is committed in
+MISRC-GUI. `-MisrcGui <path>`, `-SkipCli`, `-SkipSync`, `-SkipGui` adjust it (see the script header).
 
 ## Documentation (`docs/`)
 
@@ -33,9 +72,6 @@ dist\mwadc.exe export sessions\<time>_capture         # adc0.s16, adc1.s16, adc2
 | 12 | `12-mwadc.md` | The `mwadc` tool: build, commands, what it writes, output files, helpers |
 | 13 | `13-analog-inputs.md` | Analog clamp, usable swing, one vs. two RF channels, board options, bandwidth |
 | 14 | `14-front-end-gain.md` | Measured data path: CP gain (12-bit), analog range (AFE 0x0C), offsets, anti-alias filters, calibration math |
-
-`mwadc/` is the capture tool (Rust workspace, Windows): `core` library, `mwadc.exe` CLI and `mwadc_ffi.dll` C API, which MISRC-GUI uses as a capture source (doc 12 §7). GPL-3.0-or-later (`LICENSE`). `tools/` has the WAV/label exporter, the interactive capture viewer and
-the reverse-engineering scripts.
 
 ## Conventions
 

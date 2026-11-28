@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Build mwadc on Windows and stage it with the Magewell SDK DLL in dist\.
+  Build the mwadc CLI on Windows and stage it with the Magewell SDK DLL in dist\.
 
 .DESCRIPTION
   Needs the Rust MSVC toolchain (rustup default stable-x86_64-pc-windows-msvc, which needs the
@@ -31,7 +31,8 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 }
 
 $profileDir = if ($Debug) { "debug" } else { "release" }
-$cargoArgs = @("build", "--workspace", "--target", "x86_64-pc-windows-msvc")
+# The CLI only. mwadc_ffi.dll (C API) is built by MISRC-GUI's meson build (scripts\meson-cargo.py).
+$cargoArgs = @("build", "--locked", "--package", "mwadc", "--target", "x86_64-pc-windows-msvc")
 if (-not $Debug) { $cargoArgs += "--release" }
 Write-Host "cargo $($cargoArgs -join ' ')"
 & cargo @cargoArgs
@@ -43,13 +44,6 @@ $exe = Join-Path $root "target\x86_64-pc-windows-msvc\$profileDir\mwadc.exe"
 Copy-Item $exe $dist -Force
 $pdb = [IO.Path]::ChangeExtension($exe, ".pdb")
 if (Test-Path $pdb) { Copy-Item $pdb $dist -Force }
-# C API for other programs (MISRC-GUI): DLL, its PDB, import library and header.
-$outDir = Join-Path $root "target\x86_64-pc-windows-msvc\$profileDir"
-foreach ($f in @("mwadc_ffi.dll", "mwadc_ffi.pdb", "mwadc_ffi.dll.lib")) {
-    $p = Join-Path $outDir $f
-    if (Test-Path $p) { Copy-Item $p $dist -Force }
-}
-Copy-Item (Join-Path $root "ffi\include\mwadc.h") $dist -Force
 
 # Find the release SDK DLL. The runtime installer (MWCaptureRT.exe) puts it in System32;
 # the SDK ships a copy with its Python example; the SDK installer itself only installs the
@@ -81,6 +75,6 @@ if ($SdkDll -and (Test-Path $SdkDll)) {
 }
 
 Write-Host ""
-Write-Host "built $dist\mwadc.exe and $dist\mwadc_ffi.dll (C API: mwadc.h)"
+Write-Host "built $dist\mwadc.exe"
 Write-Host "first run:  $dist\mwadc.exe list"
 Write-Host "then:       $dist\mwadc.exe -b 0 capture   (see docs\12-mwadc.md)"
