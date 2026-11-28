@@ -18,6 +18,7 @@ use super::stream::{FrameSink, Geometry, Stream, StreamOptions};
 use crate::audiolock::RfClock;
 use crate::adv7842::{FrontEnd, Map, Recipe, CP_MOVED, IO_CP_ADDR, IO_EDID_ADDR};
 use crate::alias::FakeSync;
+use crate::board::{self, Board};
 use crate::bus::{self, RegBus};
 use crate::calib::{self, Levels};
 use crate::config::{CalibUse, CaptureConfig};
@@ -36,6 +37,8 @@ pub struct DeviceInfo {
     pub serial: String,
     pub product: String,
     pub product_id: u16,
+    /// The card model, when mwadc supports it (HDMI, DVI, AIO).
+    pub model: Option<Board>,
     pub firmware: u32,
     pub driver: u32,
 }
@@ -63,6 +66,7 @@ fn info_of(index: i32, ci: &sdk::ChannelInfo) -> DeviceInfo {
         serial: sdk::cstr(&ci.board_serial).trim().to_string(),
         product: sdk::cstr(&ci.product_name),
         product_id: ci.product_id,
+        model: Board::from_product(ci.product_id),
         firmware: ci.firmware_version,
         driver: ci.driver_version,
     }
@@ -126,7 +130,7 @@ impl Device {
         let ch = Channel::open(select(sel)?)?;
         let ks = KsDevice::open(&ch.path)?;
         let info = info_of(ch.index, &ch.info()?);
-        say!("card: [{}] board {:X} channel {}, serial {}", info.index, info.board, info.channel, info.serial);
+        say!("card: [{}] board {:X} channel {}, {} (product {:#x}), serial {}", info.index, info.board, info.channel, info.product, info.product_id, info.serial);
         Ok(Device { armed: None, saved: None, ks, ch: Arc::new(ch), info, clock: RfClock::new(), _inst: inst })
     }
 
@@ -160,6 +164,12 @@ impl Device {
     /// armed with the same clock, geometry and inputs, only the front end is updated (no re-lock).
     pub fn arm(&mut self, cfg: &CaptureConfig) -> Result<&Armed> {
         cfg.validate()?;
+        let model = board::require(self.info.product_id, &self.info.product)?;
+        let unwired = model.unwired(cfg.active_adc());
+        if !unwired.is_empty() {
+            let pins: Vec<String> = unwired.iter().map(|p| format!("Ain{p}")).collect();
+            warn!("!! {} is not wired to a jack on the {} (its jacks: {}); capturing it anyway", pins.join(", "), model.name(), model.describe_jacks());
+        }
         let plan = cfg.plan()?;
         let cal = match cfg.calibration {
             CalibUse::Off => None,
@@ -200,7 +210,7 @@ impl Device {
         let geometry = Geometry::new(cfg.format, plan.pll_div as usize, plan.lines as usize, plan.sample_rate_hz);
         // From here on the card may be modified: mark it armed so a failure still restores it.
         self.armed = Some(Armed { cfg: cfg.clone(), plan: plan.clone(), recipe: recipe.clone(), geometry, calibration: cal });
-        if let Err(e) = self.arm_sequence(cfg.format, &plan, &recipe) {
+        if let Err(e) = self.arm_sequence(model, cfg.format, &plan, &recipe) {
             warn!("!! arm failed: {e:#}");
             let _ = self.restore();
             return Err(e);
@@ -208,17 +218,19 @@ impl Device {
         Ok(self.armed.as_ref().unwrap())
     }
 
-    fn arm_sequence(&mut self, fmt: Format, plan: &ClockPlan, recipe: &Recipe) -> Result<()> {
+    fn arm_sequence(&mut self, model: Board, fmt: Format, plan: &ClockPlan, recipe: &Recipe) -> Result<()> {
         let io = Map::Io.addr();
         let (w, h) = (plan.pll_div, plan.lines);
         let fake = FakeSync::new(plan.lines, plan.fake_hz())?;
 
-        // 1. Component, selected the normal way: the lib sets the ADV7842 up for it. Input colour =
-        //    output colour, full range, so the FPGA colour matrix is identity.
+        // 1. Component (VGA on the DVI card, which has no Component), selected the normal way: the
+        //    lib sets the ADV7842 up for its CP path. Input colour = output colour, full range, so the
+        //    FPGA colour matrix is identity.
         self.ch.set_input_scan(false)?;
         let color = if fmt == Format::Rgb10 { sdk::COLOR_RGB } else { sdk::COLOR_YUV601 };
         self.ch.set_input_color(color, sdk::QUANT_FULL)?;
-        self.ch.set_input_source(sdk::INPUT_COMPONENT)?;
+        let carrier = model.carrier_input();
+        self.ch.set_input_source(carrier).with_context(|| format!("selecting {} on the {}", sdk::input_name(carrier), model.name()))?;
         sleep(Duration::from_millis(1500));
 
         // 2. The raw recipe on the real CP, while it is still at 0x44.

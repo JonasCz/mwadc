@@ -60,12 +60,16 @@ fn list_channels(devs: &[win::DeviceInfo]) {
     say!("{} channel(s)", devs.len());
     for d in devs {
         say!(
-            "  [{}] board {:X} (rotary switch) channel {}: {} (product {:#x}), serial {}, firmware {:#x}, driver {:#x}",
+            "  [{}] board {:X} (rotary switch) channel {}: {} (product {:#x}{}), serial {}, firmware {:#x}, driver {:#x}",
             d.index,
             d.board,
             d.channel,
             d.product,
             d.product_id,
+            match d.model {
+                Some(m) => format!(", revision {}", m.revision(d.firmware)),
+                None => ", not supported".into(),
+            },
             d.serial,
             d.firmware,
             d.driver
@@ -77,8 +81,9 @@ fn sdk_state(dev: &Device) -> Result<()> {
     let ch = dev.channel();
     let ci = dev.info();
     say!("product {} ({:#x}), serial {}", ci.product, ci.product_id, ci.serial);
-    if ci.product_id != 0x104 {
-        say!("  note: this tool targets the Pro Capture HDMI (product 0x104)");
+    match ci.model {
+        Some(m) => say!("  {} revision {}; jacks: {}", m.name(), m.revision(ci.firmware), m.describe_jacks()),
+        None => say!("  note: not supported by mwadc (needs a Pro Capture HDMI, DVI or AIO)"),
     }
     let srcs: Vec<String> = ch.input_sources()?.into_iter().map(sdk::input_name).collect();
     say!("inputs offered: {}", srcs.join(", "));
@@ -150,7 +155,7 @@ fn dump_maps(ks: &mut KsDevice, s: &Session, maps: &[Map]) {
 fn bar0_survey(ks: &mut KsDevice) {
     say!("BAR0:");
     let named: &[(u32, &str)] = &[
-        (0x08, "product id (0x104 = Pro Capture HDMI)"),
+        (0x08, "product id (0x102 AIO, 0x103 DVI, 0x104 HDMI)"),
         (0x18, "PCIe link status"),
         (0x28, "on-board memory size"),
         (0x3C, "reference clock frequency"),
@@ -309,10 +314,11 @@ impl FrameSink for SessionSink {
 }
 
 fn capture(o: &DeviceOpts, a: CaptureArgs) -> Result<()> {
-    let mut cfg = a.setup.config()?;
-    cfg.audio = a.audio;
+    a.setup.config(None)?; // option errors before a session is created
     let s = Session::create(&o.out_dir, "capture")?;
     let mut dev = open(o)?;
+    let mut cfg = a.setup.config(dev.info().model)?;
+    cfg.audio = a.audio;
     let armed = dev.arm(&cfg)?.clone();
     s.write_json("recipe.json", &armed)?;
     if a.settle > 0.0 {
@@ -446,9 +452,10 @@ fn audio_lock_summary(l: &mwadc_core::win::LockReport, sum: Option<&Summary>, ge
 }
 
 fn calibrate(o: &DeviceOpts, a: CalibrateArgs) -> Result<()> {
-    let cfg = a.setup.config()?;
+    a.setup.config(None)?;
     let s = Session::create(&o.out_dir, "calibrate")?;
     let mut dev = open(o)?;
+    let cfg = a.setup.config(dev.info().model)?;
     let opts = CalibrateOptions { seconds: a.seconds, save: !a.no_save, store_path: a.store.clone(), ..Default::default() };
     let mut last = Instant::now();
     let progress: win::calibrate::Progress = Box::new(move |frac, st| {

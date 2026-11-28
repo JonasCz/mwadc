@@ -23,7 +23,8 @@ What is still unknown, ordered by how much it can change the plan. Established r
 | # | Question | Why it matters | How to answer |
 |---|---|---|---|
 | Q11 | Can two ADCs select the same Ain pin, and does `PIXBUS_MSB_TO_LSB_REORDER` reach the FPGA lanes as predicted? | A 12-bit trick for one channel with the stock firmware (doc 11 §5) | ramp test with bus reversal, gains ×1 / ×0.25 |
-| Q12 | Codec model (WM8731 or CL1026) behind the line-in | Audio level and channel mapping | chip marking; a known signal on the line-in (`--audio`) |
+| Q12 | Codec model (WM8731 or CL1026) behind the line-in. The driver drives a WM8731 at I2C 0x34 on version A boards and a new codec at 0x84 on version B (doc 15 §3) | Audio level and channel mapping | chip marking; a known signal on the line-in (`--audio`) |
+| Q13 | Pro Capture DVI / AIO (doc 15): does `arm` lock with VGA as the carrier input, which VGA colour is on Ain1/2/3, and how do their analog front ends compare with the HDMI card's? | Support for those cards is untested | `mwadc capture` and `calibrate` on such a card |
 
 ## Assumptions taken as true (verify opportunistically)
 

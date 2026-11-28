@@ -1,5 +1,5 @@
 /*
- * MISRC GUI - Magewell Pro Capture HDMI raw-ADC backend (mwadc)
+ * MISRC GUI - Magewell Pro Capture HDMI / DVI / AIO raw-ADC backend (mwadc)
  *
  * Maintained in the mwadc repository (https://github.com/JonasCz/mwadc, misrc-gui/)
  * and copied here by its scripts/build-all.ps1: make changes there.
@@ -29,8 +29,14 @@
 
 typedef struct gui_app gui_app_t;
 
+// Card kinds (mwadc docs/15): which analog jacks a card has.
+enum { MWADC_CARD_HDMI = 1, MWADC_CARD_DVI = 2, MWADC_CARD_AIO = 4 };
+// MWADC_CARD_* of an SDK product id; 0 = not supported (no ADV7842 analog front end).
+unsigned gui_mwadc_card_of_product(unsigned product_id);
+
 typedef struct {
     int  board;          // rotary switch number
+    unsigned card;       // MWADC_CARD_*
     int  sdk_index;
     char name[64];
     char serial[32];
@@ -41,10 +47,16 @@ typedef struct {
     const char *label;   // short UI label
     int         adc;     // 0..2
     const char *pin;     // mwadc input name
+    unsigned    cards;   // MWADC_CARD_* that have this jack
 } mwadc_gui_input_t;
 
 extern const mwadc_gui_input_t gui_mwadc_inputs[];
 extern const int gui_mwadc_input_count;
+// True when input i exists on the selected card (the DVI card has VGA only, the HDMI card no VGA).
+bool gui_mwadc_input_on_card(const gui_app_t *app, int i);
+// CH A / CH B inputs as used on the selected card (B = -1: off); A falls back to the card's first
+// input when the setting names one the card does not have.
+void gui_mwadc_effective_inputs(const gui_app_t *app, int *ia, int *ib);
 
 // Anti-alias corner choices (MHz, 0 = filter off) for the UI cycle.
 extern const int gui_mwadc_aa_choices[];

@@ -186,10 +186,24 @@ static bool gui_ui_mwadc_slider_from_mouse(gui_app_t *app, int id)
 }
 
 // Current CH A / CH B inputs as the panel shows them (B -1 = off).
-static void mw_inputs(const gui_settings_t *s, int *ia, int *ib)
+static void mw_inputs(const gui_app_t *app, int *ia, int *ib)
 {
-    *ia = (s->mwadc_input_a >= 0 && s->mwadc_input_a < gui_mwadc_input_count) ? s->mwadc_input_a : 0;
-    *ib = (s->mwadc_input_b >= 0 && s->mwadc_input_b < gui_mwadc_input_count) ? s->mwadc_input_b : -1;
+    gui_mwadc_effective_inputs(app, ia, ib);
+}
+
+// The k-th input the selected card has (its menu lists only those), or -1.
+static int mw_card_input(const gui_app_t *app, int k)
+{
+    for (int i = 0; i < gui_mwadc_input_count; i++)
+        if (gui_mwadc_input_on_card(app, i) && k-- == 0) return i;
+    return -1;
+}
+
+static int mw_card_input_count(const gui_app_t *app)
+{
+    int n = 0;
+    for (int i = 0; i < gui_mwadc_input_count; i++) n += gui_mwadc_input_on_card(app, i);
+    return n;
 }
 
 static int mw_menu_open_row(void)
@@ -200,20 +214,20 @@ static int mw_menu_open_row(void)
     return -1;
 }
 
-static int mw_menu_count(int row)
+static int mw_menu_count(const gui_app_t *app, int row)
 {
-    if (row == MW_ROW_IN_A) return gui_mwadc_input_count;
-    if (row == MW_ROW_IN_B) return gui_mwadc_input_count + 1; // option 0 = Off
+    if (row == MW_ROW_IN_A) return mw_card_input_count(app);
+    if (row == MW_ROW_IN_B) return mw_card_input_count(app) + 1; // option 0 = Off
     if (row == MW_ROW_RATE) return gui_mwadc_rate_choice_count;
     if (row == MW_ROW_INOFF) return gui_mwadc_input_offset_choice_count;
     return gui_mwadc_aa_choice_count;
 }
 
 // Settings value of option i, and the current one.
-static int mw_menu_value(int row, int i)
+static int mw_menu_value(const gui_app_t *app, int row, int i)
 {
-    if (row == MW_ROW_IN_A) return i;
-    if (row == MW_ROW_IN_B) return i - 1;
+    if (row == MW_ROW_IN_A) return mw_card_input(app, i);
+    if (row == MW_ROW_IN_B) return i == 0 ? -1 : mw_card_input(app, i - 1);
     if (row == MW_ROW_RATE) return (int)gui_mwadc_rate_choices[i];
     if (row == MW_ROW_INOFF) return gui_mwadc_input_offset_choices[i];
     return gui_mwadc_aa_choices[i];
@@ -223,7 +237,7 @@ static int mw_menu_current(const gui_app_t *app, int row)
 {
     const gui_settings_t *s = &app->settings;
     int ia, ib;
-    mw_inputs(s, &ia, &ib);
+    mw_inputs(app, &ia, &ib);
     if (row == MW_ROW_RATE) return (int)gui_mwadc_effective_rate(app);
     if (row == MW_ROW_INOFF) return gui_mwadc_input_offset_of(app);
     return row == MW_ROW_IN_A ? ia : row == MW_ROW_IN_B ? ib : s->mwadc_aa_mhz;
@@ -233,8 +247,7 @@ static int mw_menu_current(const gui_app_t *app, int row)
 // these inputs cannot sustain).
 static bool mw_menu_label(const gui_app_t *app, int row, int i, char *dst, size_t n)
 {
-    const gui_settings_t *s = &app->settings;
-    const int v = mw_menu_value(row, i);
+    const int v = mw_menu_value(app, row, i);
     if (row == MW_ROW_RATE) {
         const bool ok = (uint32_t)v <= gui_mwadc_max_rate(app);
         snprintf(dst, n, ok ? "%.3f MSPS" : "%.3f MSPS - B off, A on ADC0", v / 1e6);
@@ -254,7 +267,7 @@ static bool mw_menu_label(const gui_app_t *app, int row, int i, char *dst, size_
         return true;
     }
     int ia, ib;
-    mw_inputs(s, &ia, &ib);
+    mw_inputs(app, &ia, &ib);
     const int other = row == MW_ROW_IN_A ? ib : ia;
     const bool used = other >= 0 && gui_mwadc_inputs[other].adc == gui_mwadc_inputs[v].adc;
     if (used) snprintf(dst, n, "%s - CH %c", gui_mwadc_inputs[v].label, row == MW_ROW_IN_A ? 'B' : 'A');
@@ -267,7 +280,7 @@ static void render_mwadc_menu(const gui_app_t *app, int row)
 {
     const Clay_ElementData btn = Clay_GetElementData(CLAY_IDI("MwadcButton", row));
     if (!btn.found) return;
-    const int count = mw_menu_count(row);
+    const int count = mw_menu_count(app, row);
     const float h = count * MW_MENU_ROW_H + 4.0f;
     const float lw = (float)gui_ui_get_layout_width(), lh = (float)gui_ui_get_layout_height();
     float x = btn.boundingBox.x, y = btn.boundingBox.y + btn.boundingBox.height + 2.0f;
@@ -288,7 +301,7 @@ static void render_mwadc_menu(const gui_app_t *app, int row)
         for (int i = 0; i < count && i < 16; i++) {
             const bool enabled = mw_menu_label(app, row, i, labels[i], sizeof(labels[i]));
             const Clay_ElementId id = CLAY_IDI("MwadcOpt", i);
-            const bool selected = mw_menu_value(row, i) == cur;
+            const bool selected = mw_menu_value(app, row, i) == cur;
             CLAY(id, { .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(MW_MENU_ROW_H) }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }, .padding = { 8, 8, 0, 0 } },
                        .backgroundColor = to_clay_color(gui_dropdown_option_color(selected, enabled && Clay_PointerOver(id))) }) {
                 CLAY_TEXT(make_string(labels[i]), CLAY_TEXT_CONFIG({ .fontSize = FONT_SIZE_DROPDOWN_OPT, .textColor = to_clay_color(enabled ? COLOR_TEXT : ui_disabled_color(COLOR_TEXT_DIM)), .wrapMode = CLAY_TEXT_WRAP_NONE }));
@@ -309,7 +322,7 @@ static void mw_begin_switch(gui_app_t *app, int row)
 static void mw_menu_choose(gui_app_t *app, int row, int i)
 {
     gui_settings_t *s = &app->settings;
-    const int v = mw_menu_value(row, i);
+    const int v = mw_menu_value(app, row, i);
     if (v == mw_menu_current(app, row)) return;
     if (row == MW_ROW_IN_A) s->mwadc_input_a = v;
     else if (row == MW_ROW_IN_B) s->mwadc_input_b = v;
@@ -475,8 +488,8 @@ void gui_ui_mwadc_render_settings(gui_app_t *app)
 {
     const gui_settings_t *s = &app->settings;
     static char in_a[32], in_b[32], aa[24], rate[32], inoff[16];
-    const int ia = (s->mwadc_input_a >= 0 && s->mwadc_input_a < gui_mwadc_input_count) ? s->mwadc_input_a : 0;
-    const int ib = (s->mwadc_input_b >= 0 && s->mwadc_input_b < gui_mwadc_input_count) ? s->mwadc_input_b : -1;
+    int ia, ib;
+    mw_inputs(app, &ia, &ib);
     snprintf(in_a, sizeof(in_a), "%s", gui_mwadc_inputs[ia].label);
     snprintf(in_b, sizeof(in_b), "%s", ib >= 0 ? gui_mwadc_inputs[ib].label : "Off");
     if (s->mwadc_aa_mhz > 0) snprintf(aa, sizeof(aa), "%d MHz", s->mwadc_aa_mhz);
@@ -522,7 +535,7 @@ bool gui_ui_mwadc_handle_click(gui_app_t *app)
     // An open menu: an option chooses it, any other click closes the menu (and still acts).
     const int open = mw_menu_open_row();
     if (open >= 0) {
-        for (int i = 0; i < mw_menu_count(open); i++) {
+        for (int i = 0; i < mw_menu_count(app, open); i++) {
             if (!Clay_PointerOver(CLAY_IDI("MwadcOpt", i))) continue;
             char label[64];
             if (!mw_menu_label(app, open, i, label, sizeof(label))) return true; // greyed out

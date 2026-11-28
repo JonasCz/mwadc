@@ -2,8 +2,8 @@
 
 Raw multi-channel ADC capture with a **Magewell Pro Capture HDMI** (PCIe; Artix-7 + Analog Devices ADV7842) on its
 **stock driver and firmware**, for [vhs-decode](https://github.com/oyvindln/vhs-decode) (FM RF from VCR head
-amplifiers, hi-fi audio RF, composite). MISRC-GUI uses it as the Magewell capture source
-(`misrc_tools/misrc_gui/input/gui_mwadc.c`, doc 12 §7).
+amplifiers, hi-fi audio RF, composite). The Pro Capture DVI and AIO (same chip) are supported too, untested (doc 15).
+MISRC-GUI uses it as the Magewell capture source (`misrc_tools/misrc_gui/input/gui_mwadc.c`, doc 12 §7).
 
 - 3 synchronous channels × 10 bits, gapless, exactly 40 MSPS (up to ~100 MSPS for three channels, 160 MSPS for one),
   frames up to 2048 × 2048 samples, plus the card's line-in audio, resampled onto the RF sample clock (exactly 48000

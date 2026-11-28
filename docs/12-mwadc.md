@@ -24,6 +24,9 @@ Only the Windows driver path exists (`core/src/win`). Magewell's Linux driver ha
 On macOS/Linux, `scripts/check.sh` type-checks the Windows build and runs the unit tests; `mwadc export` runs on
 any OS.
 
+Supported cards: Pro Capture HDMI (tested), DVI and AIO (untested; doc 15). `mwadc list` shows each card's product
+and the hardware revision the driver assumes.
+
 With more than one Magewell card, every hardware command needs `-b N` (the card's rotary-switch number, as `mwadc list`
 shows it). No admin rights are needed.
 
@@ -51,7 +54,7 @@ mwadc -b 0 bar0 <offset> [count]             read FPGA registers (known-safe off
 | `--seconds` / `--frames` | 1 s | capture length |
 | `--format` | rgb10 | rgb10: ADC0/1/2, 3 × 10 bit (up to ~100 MSPS); y16: ADC0 only (up to 160 MSPS) |
 | `--clamp` | off | ADV7842 analog clamp (doc 13): off = clean on all channels; on = only ADC0 usable, more swing |
-| `--adc0/1/2` | comp-y / comp-pr / comp-pb | input per ADC: comp-y, comp-pr, comp-pb, yc-y, yc-c, cvbs, ainN, off. Each ADC reaches only some jacks (doc 13 §2); S-video + composite: `--adc0 yc-y --adc1 cvbs --adc2 yc-c` |
+| `--adc0/1/2` | comp-y / comp-pr / comp-pb (DVI card: vga-g / vga-r / vga-b) | input per ADC: comp-y, comp-pr, comp-pb, yc-y, yc-c, cvbs, vga-g, vga-r, vga-b, ainN, off. Each ADC reaches only some jacks (doc 13 §2), and each card has only some jacks (doc 15; a pin the card does not wire gets a warning); S-video + composite: `--adc0 yc-y --adc1 cvbs --adc2 yc-c` |
 | `--audio` | off | also record the card's line-in (audio.wav, audio.csv) |
 | `--audio-clock` | rf | `rf`: audio.wav is locked to the RF sample clock (48000 samples per 40 M RF samples at 40 MSPS, sample 0 = RF sample 0; §9). `card`: the card's own audio clock, as captured |
 | `--audio-native` | off | with `--audio-clock rf`, also write the unlocked audio as `audio_native.wav` |

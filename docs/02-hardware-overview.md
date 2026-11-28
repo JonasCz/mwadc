@@ -8,8 +8,8 @@ UG-214, visual inspection by the owner (ADV7842 confirmed on the Pro Capture HDM
 
 | PCI DEV | Model | FPGA (from bitstream IDCODE) | Analog in |
 |---|---|---|---|
-| 0x0002 | Pro Capture AIO | XC7A35T | yes |
-| 0x0003 | Pro Capture DVI | XC7A35T | ? |
+| 0x0002 | Pro Capture AIO | XC7A35T | yes (VGA, component, S-video, CVBS; doc 15) |
+| 0x0003 | Pro Capture DVI | XC7A35T | yes (VGA only; doc 15) |
 | **0x0004** | **Pro Capture HDMI** (this project) | **XC7A35T** (IDCODE 0x0362D093) | yes (component, S-video, CVBS, audio — the driver offers **no VGA** on this model) |
 | 0x0005/6/9/0x13 | SDI / Dual SDI / Quad SDI / Mini SDI | XC7A35T | no |
 | 0x0008/0x10/0x11 | Dual HDMI / Quad HDMI / Mini HDMI | XC7A35T | no |

@@ -34,7 +34,8 @@ pub struct CaptureConfig {
     /// Lines per frame (2..=2048). Fewer lines = smaller frames = lower latency, more wake-ups.
     pub lines: u16,
     pub format: Format,
-    /// ADC0..2 input pins (`adv7842::parse_ain`), 0 = off.
+    /// ADC0..2 input pins (`adv7842::parse_ain`), 0 = off. The default suits the HDMI and AIO cards
+    /// (Component); `for_board` picks one for any card.
     pub adc: [u8; 3],
     pub clamp: Clamp,
     pub aa_enable: [bool; 3],
@@ -83,9 +84,9 @@ pub const KEYS: &[(&str, &str)] = &[
     ("width", "samples per line (<= 2048), or auto"),
     ("lines", "lines per frame, 2..2048"),
     ("format", "rgb10 (ADC0/1/2) or y16 (ADC0 only, up to 160 MSPS)"),
-    ("adc0", "input of ADC0: comp-y, yc-y, cvbs, ainN or off"),
-    ("adc1", "input of ADC1: comp-y, comp-pr, cvbs, ainN or off"),
-    ("adc2", "input of ADC2: comp-y, comp-pr, comp-pb, yc-c, ainN or off"),
+    ("adc0", "input of ADC0: comp-y, yc-y, cvbs, vga-g, ainN or off"),
+    ("adc1", "input of ADC1: comp-y, comp-pr, cvbs, vga-r, ainN or off"),
+    ("adc2", "input of ADC2: comp-y, comp-pr, comp-pb, yc-c, vga-b, ainN or off"),
     ("clamp", "auto, on or off (one switch for all ADCs)"),
     ("aa", "anti-alias filter on all ADCs: on/off"),
     ("aa0", "anti-alias filter ADC0: on/off"),
@@ -131,6 +132,11 @@ fn parse_centre(v: &str) -> Result<Option<u16>> {
 }
 
 impl CaptureConfig {
+    /// Defaults with the board's default inputs (VGA R/G/B on the DVI card, Component elsewhere).
+    pub fn for_board(board: crate::board::Board) -> CaptureConfig {
+        CaptureConfig { adc: board.default_adc(), ..CaptureConfig::default() }
+    }
+
     pub fn set(&mut self, key: &str, v: &str) -> Result<()> {
         let k = key.trim().to_ascii_lowercase();
         let idx = |k: &str| k.chars().last().and_then(|c| c.to_digit(10)).map(|d| d as usize).filter(|&d| d < 3);
@@ -272,7 +278,15 @@ impl CaptureConfig {
     }
 
     pub fn describe(&self) -> String {
-        let pins: Vec<String> = self.active_adc().iter().map(|&p| if p == 0 { "off".into() } else { format!("Ain{p}") }).collect();
+        let pins: Vec<String> = self
+            .active_adc()
+            .iter()
+            .map(|&p| match (p, crate::board::jack_of(p)) {
+                (0, _) => "off".into(),
+                (p, Some(j)) => format!("Ain{p} ({})", j.name),
+                (p, None) => format!("Ain{p}"),
+            })
+            .collect();
         format!(
             "{} ADC0/1/2 = {}, clamp {}{}, AA {} ({} MHz), range {}, input offset {:+}",
             self.format.name(),

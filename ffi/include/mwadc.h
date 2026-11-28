@@ -1,5 +1,5 @@
 /*
- * mwadc.h - C API of mwadc_ffi.dll: raw-ADC capture with the Magewell Pro Capture HDMI (ADV7842).
+ * mwadc.h - C API of mwadc_ffi.dll: raw-ADC capture with the Magewell Pro Capture HDMI, DVI and AIO (ADV7842).
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Model
@@ -58,7 +58,7 @@ typedef struct {
     int32_t  index;          /* SDK enumeration index */
     uint8_t  board;          /* rotary switch 0..15 */
     uint8_t  channel;
-    uint16_t product_id;     /* 0x104 = Pro Capture HDMI */
+    uint16_t product_id;     /* supported: 0x104 Pro Capture HDMI, 0x103 DVI, 0x102 AIO */
     char     serial[32];
     char     product[64];
 } mwadc_device_info;
@@ -158,6 +158,8 @@ MWADC_FN void         mwadc_set_log(mwadc_log_fn fn, void *user, int min_level);
 /* sdk_dll: path to LibMWCapture.dll or NULL for the default search. Returns the channel count. */
 MWADC_FN int          mwadc_list(const char *sdk_dll, mwadc_device_info *out, int max);
 
+/* Defaults: Component Y/Pr/Pb on ADC0/1/2 (HDMI and AIO cards). The DVI card has VGA jacks only:
+ * set adc0/adc1/adc2 to vga-g/vga-r/vga-b. Arming with a pin the card does not wire logs a warning. */
 MWADC_FN mwadc_config *mwadc_config_new(void);
 MWADC_FN void         mwadc_config_free(mwadc_config *cfg);
 MWADC_FN int          mwadc_config_set(mwadc_config *cfg, const char *key, const char *value);

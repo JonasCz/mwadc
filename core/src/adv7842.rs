@@ -129,18 +129,21 @@ pub fn dev_name(dev8: u8) -> String {
 /// Confirmed on the card for Ain4 (all three) and Ain6 (ADC2 only).
 pub const REACH: [&[u8]; 3] = [&[1, 4, 7, 9, 10, 11], &[2, 4, 5, 8, 11], &[3, 4, 5, 6, 9, 12]];
 
-/// Analog input pin for an ADC, by breakout jack or `ainN`; 0 = off. Jacks follow ADI's reference wiring,
-/// which the driver uses: Component Y/Pr/Pb = Ain4/5/6, S-video Y/C = Ain10/12, CVBS = Ain11.
+/// Analog input pin for an ADC, by breakout jack (`board::JACKS`) or `ainN`; 0 = off. Jacks follow ADI's
+/// reference wiring, which the driver uses: VGA G/R/B = Ain1/2/3, Component Y/Pr/Pb = Ain4/5/6,
+/// S-video Y/C = Ain10/12, CVBS = Ain11.
 pub fn parse_ain(s: &str) -> Result<u8> {
     let l = s.to_ascii_lowercase();
+    if let Some(j) = crate::board::JACKS.iter().find(|j| j.name == l) {
+        return Ok(j.pin);
+    }
     Ok(match l.as_str() {
         "off" | "none" => 0,
-        "cvbs" => 11,
-        "yc-y" | "svideo-y" => 10,
-        "yc-c" | "svideo-c" => 12,
-        "comp-y" | "y" => 4,
-        "comp-pr" | "pr" => 5,
-        "comp-pb" | "pb" => 6,
+        "svideo-y" => 10,
+        "svideo-c" => 12,
+        "y" => 4,
+        "pr" => 5,
+        "pb" => 6,
         _ => {
             let num = l.strip_prefix("ain").with_context(|| format!("unknown ADC source '{s}'"))?;
             let n: u8 = num.parse().with_context(|| format!("bad Ain number in '{s}'"))?;

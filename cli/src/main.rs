@@ -1,4 +1,4 @@
-//! mwadc: raw ADC capture with the Magewell Pro Capture HDMI on its stock driver and firmware.
+//! mwadc: raw ADC capture with the Magewell Pro Capture HDMI, DVI and AIO on their stock driver and firmware.
 //! See docs/12-mwadc.md. The capture machinery lives in `mwadc-core`; this is the command line.
 
 mod cli;

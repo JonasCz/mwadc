@@ -39,7 +39,8 @@ each ADC). Jacks follow ADI's reference wiring (UG-214 Table 7), which the drive
 | Composite (CVBS) | Ain11 | `cvbs` | ✓ | ✓ | |
 | S-video C | Ain12 | `yc-c` | | | ✓ |
 
-Other pins (Ain1–3, 7–9: VGA and SCART on other boards) are not on this card's breakout.
+Other pins (Ain1–3, 7–9: VGA and SCART on other boards) are not on this card's breakout. The Pro Capture DVI and AIO
+have VGA on Ain1/2/3 (`vga-g` → ADC0, `vga-r` → ADC1, `vga-b` → ADC2; doc 15).
 
 | Capture | Options |
 |---|---|

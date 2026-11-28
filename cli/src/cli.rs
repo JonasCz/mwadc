@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use mwadc_core::board::Board;
 use mwadc_core::config::CaptureConfig;
 use mwadc_core::parse::{parse_board, parse_hz, parse_u32, parse_u8};
 
 #[derive(Parser)]
-#[command(name = "mwadc", version, about = "Raw ADC capture with the Magewell Pro Capture HDMI (see docs/12)")]
+#[command(name = "mwadc", version, about = "Raw ADC capture with the Magewell Pro Capture HDMI, DVI and AIO (see docs/12)")]
 pub struct Cli {
     #[command(flatten)]
     pub dev: DeviceOpts,
@@ -23,7 +24,7 @@ pub struct DeviceOpts {
     /// Required when more than one card is installed, unless --device is given.
     #[arg(long, short = 'b', global = true, value_parser = |s: &str| parse_board(s).map_err(|e| e.to_string()))]
     pub board: Option<u8>,
-    /// Channel on that card (the Pro Capture HDMI has one: 0)
+    /// Channel on that card (the HDMI, DVI and AIO cards have one: 0)
     #[arg(long, default_value_t = 0, global = true)]
     pub channel: u8,
     /// Alternative to --board: SDK enumeration index, as printed by `mwadc list` in [brackets]
@@ -136,15 +137,18 @@ pub struct SetupArgs {
     /// the only active ADC (docs/13)
     #[arg(long, value_enum, default_value_t = ClampArg::Off)]
     pub clamp: ClampArg,
-    /// Input of ADC0 (RG10 bits 10-19; the Y16 channel): comp-y, yc-y, cvbs, ainN (1 4 7 9 10 11) or off
-    #[arg(long, default_value = "comp-y")]
-    pub adc0: String,
-    /// Input of ADC1 (RG10 bits 0-9): comp-y, comp-pr, cvbs, ainN (2 4 5 8 11) or off
-    #[arg(long, default_value = "comp-pr")]
-    pub adc1: String,
-    /// Input of ADC2 (RG10 bits 20-29): comp-y, comp-pr, comp-pb, yc-c, ainN (3 4 5 6 9 12) or off
-    #[arg(long, default_value = "comp-pb")]
-    pub adc2: String,
+    /// Input of ADC0 (RG10 bits 10-19; the Y16 channel): comp-y, yc-y, cvbs, vga-g, ainN (1 4 7 9 10 11)
+    /// or off [default: comp-y; vga-g on the DVI card]
+    #[arg(long)]
+    pub adc0: Option<String>,
+    /// Input of ADC1 (RG10 bits 0-9): comp-y, comp-pr, cvbs, vga-r, ainN (2 4 5 8 11) or off
+    /// [default: comp-pr; vga-r on the DVI card]
+    #[arg(long)]
+    pub adc1: Option<String>,
+    /// Input of ADC2 (RG10 bits 20-29): comp-y, comp-pr, comp-pb, yc-c, vga-b, ainN (3 4 5 6 9 12) or off
+    /// [default: comp-pb; vga-b on the DVI card]
+    #[arg(long)]
+    pub adc2: Option<String>,
     /// Samples per line instead of the automatic choice (<= 2048)
     #[arg(long)]
     pub width: Option<u16>,
@@ -219,8 +223,9 @@ pub struct ExportArgs {
 }
 
 impl SetupArgs {
-    pub fn config(&self) -> Result<CaptureConfig> {
-        let mut c = CaptureConfig::default();
+    /// The capture options; inputs not given default to the card's (`model`; Component when unknown).
+    pub fn config(&self, model: Option<Board>) -> Result<CaptureConfig> {
+        let mut c = model.map(CaptureConfig::for_board).unwrap_or_default();
         c.set("rate", &self.rate.to_string())?;
         c.set("format", if self.format == CapFormat::Y16 { "y16" } else { "rgb10" })?;
         c.set(
@@ -231,9 +236,11 @@ impl SetupArgs {
                 ClampArg::Off => "off",
             },
         )?;
-        c.set("adc0", &self.adc0)?;
-        c.set("adc1", &self.adc1)?;
-        c.set("adc2", &self.adc2)?;
+        for (k, v) in [("adc0", &self.adc0), ("adc1", &self.adc1), ("adc2", &self.adc2)] {
+            if let Some(v) = v {
+                c.set(k, v)?;
+            }
+        }
         c.width = self.width;
         c.lines = self.lines;
         for kv in &self.opts {
@@ -262,8 +269,9 @@ mod tests {
     fn setup_to_config() {
         let cli = Cli::try_parse_from(["mwadc", "capture", "--adc1", "off", "-o", "aa=on", "--set", "cp:0xbf=1"]).unwrap();
         let Cmd::Capture(a) = cli.cmd else { panic!() };
-        let c = a.setup.config().unwrap();
+        let c = a.setup.config(None).unwrap();
         assert_eq!(c.adc, [4, 0, 6]);
+        assert_eq!(a.setup.config(Some(Board::Dvi)).unwrap().adc, [1, 0, 3]);
         assert_eq!(c.aa_enable, [true; 3]);
         assert_eq!(c.extra.len(), 1);
     }

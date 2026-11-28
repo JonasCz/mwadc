@@ -30,9 +30,6 @@ pub const COLOR_YUV601: i32 = 2;
 pub const QUANT_FULL: i32 = 1;
 pub const SAT_UNKNOWN: i32 = 0;
 
-/// `INPUT_SOURCE(type, 0)`, type from `MWCAP_VIDEO_INPUT_TYPE`.
-pub const INPUT_COMPONENT: u32 = 0x08 << 8;
-
 pub fn input_name(src: u32) -> String {
     let t = match src >> 8 {
         0x01 => "HDMI",
