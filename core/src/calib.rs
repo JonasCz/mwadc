@@ -1,6 +1,6 @@
-//! Calibration: measure where each ADC's input settles with nothing playing, then choose CP
-//! offsets (and gains) so that resting level sits in the middle of the output window and the
-//! usable swing fills it. Results are stored per card (serial) and input setup, and applied
+//! Calibration: measure where each ADC's input settles with nothing playing, then choose each
+//! channel's centre (the resting level, placed mid-output) and gain so that the usable swing fills
+//! the output window. Results are stored per card (serial) and input setup, and applied
 //! automatically by `Device::arm` (`calibration = auto`).
 //!
 //! With the clamp off the input relaxes exponentially (τ ≈ 25–30 s) from the clamped level to its
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::adv7842::{GAIN_DEFAULT, GAIN_MAX, OFFSET_DEFAULT, X_FLOOR, X_TOP};
+use crate::adv7842::{ADC_FLOOR, ADC_TOP, CENTRE_DEFAULT, CENTRE_MAX, GAIN_DEFAULT, GAIN_MAX, OUT_MID};
 use crate::fourcc::{Field, Format};
 
 // ---------------------------------------------------------------- per-frame statistics
@@ -149,84 +149,60 @@ pub fn fit_settling_in(t: &[f64], y: &[f64], tau_lo: f64, tau_hi: f64) -> Settli
 
 // ---------------------------------------------------------------- levels
 
-/// Output levels applied by `arm`: CP gain (2.8) and offset per ADC.
+/// Output levels applied by `arm`: CP gain (2.8) and centre (12-bit ADC units) per ADC.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Levels {
     pub gain: [u16; 3],
-    pub offset: [u16; 3],
+    pub centre: [u16; 3],
 }
 
 impl Default for Levels {
     fn default() -> Self {
-        Levels { gain: GAIN_DEFAULT, offset: OFFSET_DEFAULT }
+        Levels { gain: GAIN_DEFAULT, centre: CENTRE_DEFAULT }
     }
 }
 
 impl Levels {
     pub fn describe(&self) -> String {
         format!(
-            "gain {:.3}/{:.3}/{:.3}, offset {:#x}/{:#x}/{:#x}",
+            "gain {:.3}/{:.3}/{:.3}, centre {:.2}/{:.2}/{:.2}",
             self.gain[0] as f64 / 256.0,
             self.gain[1] as f64 / 256.0,
             self.gain[2] as f64 / 256.0,
-            self.offset[0],
-            self.offset[1],
-            self.offset[2]
+            self.centre[0] as f64 / 4.0,
+            self.centre[1] as f64 / 4.0,
+            self.centre[2] as f64 / 4.0
         )
     }
 }
 
 /// Output window, codes.
 pub const CODE_MAX: f64 = 1023.0;
-pub const CODE_MID: f64 = 512.0;
 /// Fraction of the window the calibrated swing may use (headroom for noise and level differences).
 pub const FILL: f64 = 0.95;
 /// Output code the trough sits at with the bottom clamp (ADC0, clamp on).
 pub const CLAMP_TROUGH_CODE: f64 = 24.0;
 
-/// ADC level (x, relative to `adv7842::Z_CODE`) for an output code, given the levels it was measured at.
-pub fn x_of_code(adc: usize, code: f64, gain: u16, offset: u16) -> f64 {
-    let g = (gain.max(1)) as f64 / 256.0;
-    let o = offset as f64;
-    if adc == 0 {
-        (code - o) / g
-    } else {
-        ((code + 1024.0) / 2.0 - o) / g
-    }
-}
-
-/// Output code for an ADC level x under (gain, offset), without clipping.
-pub fn code_of_x(adc: usize, x: f64, gain: u16, offset: u16) -> f64 {
-    let g = gain as f64 / 256.0;
-    let o = offset as f64;
-    if adc == 0 {
-        o + g * x
-    } else {
-        2.0 * (o + g * x) - 1024.0
-    }
-}
-
-/// Choose CP gain and offset for one channel from its resting level `x_rest` (ADC level, see `x_of_code`).
+/// Choose gain and centre for one channel from its resting level `rest` (adc10).
 ///
-/// Clamp off (and ADC1/2 always): the resting level goes to mid-window and the gain makes the
+/// Clamp off (and ADC1/2 always): the resting level is the centre (mid-window) and the gain makes the
 /// smaller of the two distances to the ADC rails fill `FILL` of each half window (RF swings
 /// symmetrically around the rest). Clamp on, ADC0: the trough is held at the rest and the wave hangs
 /// upward, so the rest goes near code 0 and the distance to the top rail fills the window.
 /// The gain acts on 12-bit data, so a gain above 1 adds real resolution (docs/14 §2).
-pub fn choose_levels(adc: usize, clamp: bool, x_rest: f64) -> (u16, u16) {
-    let (g, target) = if clamp && adc == 0 {
-        let h = (X_TOP - x_rest).max(1.0);
-        ((CODE_MAX - CLAMP_TROUGH_CODE) * FILL / h, CLAMP_TROUGH_CODE)
+pub fn choose_levels(adc: usize, clamp: bool, rest: f64) -> (u16, u16) {
+    // Output codes per ADC step (k·G, k = 2 on B/C).
+    let (slope, rest_code) = if clamp && adc == 0 {
+        ((CODE_MAX - CLAMP_TROUGH_CODE) * FILL / (ADC_TOP - rest).max(1.0), CLAMP_TROUGH_CODE)
     } else {
-        let h = (x_rest - X_FLOOR).min(X_TOP - x_rest).max(1.0);
-        ((CODE_MID - 1.0) * FILL / h, CODE_MID)
+        ((OUT_MID - 1.0) * FILL / (rest - ADC_FLOOR).min(ADC_TOP - rest).max(1.0), OUT_MID)
     };
-    // B/C output = 2·(OFF + G·x) − 1024: half the gain covers the same window.
-    let g = if adc == 0 { g } else { g / 2.0 };
-    let gain = ((g * 256.0).round() as u16).clamp(1, GAIN_MAX);
-    let gq = gain as f64 / 256.0;
-    let off = if adc == 0 { target - gq * x_rest } else { (target + 1024.0) / 2.0 - gq * x_rest };
-    (gain, off.round().clamp(0.0, 1023.0) as u16)
+    let k = if adc == 0 { 1.0 } else { 2.0 };
+    let gain = ((slope / k * 256.0).round() as u16).clamp(1, GAIN_MAX);
+    let slope = k * gain as f64 / 256.0;
+    // rest_code = OUT_MID + slope * (rest - centre)
+    let centre = rest - (rest_code - OUT_MID) / slope;
+    (gain, (centre * 4.0).round().clamp(0.0, CENTRE_MAX as f64) as u16)
 }
 
 /// One ADC's measurement, taken at `measured_at` levels.
@@ -238,20 +214,26 @@ pub struct ChannelCal {
     /// AFE 0x0C analog gain the measurement was taken at (part of the key: it moves the rest).
     #[serde(default = "afe_normal")]
     pub afe_gain: u8,
+    /// AFE 0x11 input offset the measurement was taken at (part of the key: it moves the rest).
+    #[serde(default = "offset_none")]
+    pub input_offset: u8,
     pub measured_at: Levels,
     pub settling: Settling,
     /// Noise with no input, codes rms (median over the last frames).
     pub noise_rms: f64,
-    /// Resting ADC level relative to `adv7842::Z_CODE`.
-    #[serde(default)]
-    pub x_rest: f64,
+    /// Resting ADC level (adc10).
+    pub adc_rest: f64,
     /// Lowest/highest code seen.
     pub min: u32,
     pub max: u32,
-    /// Chosen offset and gain for this channel.
-    pub offset: u16,
+    /// Chosen centre (12-bit ADC units) and gain for this channel.
+    pub centre: u16,
     pub gain: u16,
     pub note: String,
+}
+
+fn offset_none() -> u8 {
+    2
 }
 
 fn afe_normal() -> u8 {
@@ -259,6 +241,9 @@ fn afe_normal() -> u8 {
 }
 
 // ---------------------------------------------------------------- storage
+
+/// Store format; version 2 = levels as gain + centre.
+pub const STORE_VERSION: u32 = 2;
 
 /// All calibrations on this machine, keyed by card serial.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -290,10 +275,15 @@ impl Store {
 
     pub fn load(p: &Path) -> Result<Store> {
         if !p.exists() {
-            return Ok(Store { version: 1, cards: Vec::new() });
+            return Ok(Store { version: STORE_VERSION, cards: Vec::new() });
         }
         let s = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
-        serde_json::from_slice(&s).with_context(|| format!("parsing {}", p.display()))
+        // Stores from before the centre (CP offsets, version 1) do not apply any more: start afresh.
+        let v: serde_json::Value = serde_json::from_slice(&s).with_context(|| format!("parsing {}", p.display()))?;
+        if v.get("version").and_then(|v| v.as_u64()) != Some(STORE_VERSION as u64) {
+            return Ok(Store { version: STORE_VERSION, cards: Vec::new() });
+        }
+        serde_json::from_value(v).with_context(|| format!("parsing {}", p.display()))
     }
 
     pub fn load_default() -> Result<Store> {
@@ -311,7 +301,7 @@ impl Store {
 
     /// Replace the entries for these (adc, pin, clamp) combinations of card `serial`.
     pub fn update(&mut self, serial: &str, chans: Vec<ChannelCal>) {
-        self.version = 1;
+        self.version = STORE_VERSION;
         let idx = match self.cards.iter().position(|c| c.serial == serial) {
             Some(i) => i,
             None => {
@@ -320,15 +310,15 @@ impl Store {
             }
         };
         let card = &mut self.cards[idx];
-        card.channels.retain(|c| !chans.iter().any(|n| n.adc == c.adc && n.pin == c.pin && n.clamp == c.clamp && n.afe_gain == c.afe_gain));
+        card.channels.retain(|c| !chans.iter().any(|n| n.adc == c.adc && n.pin == c.pin && n.clamp == c.clamp && n.afe_gain == c.afe_gain && n.input_offset == c.input_offset));
         card.channels.extend(chans);
-        card.channels.sort_by_key(|c| (c.adc, c.pin, c.clamp, c.afe_gain));
+        card.channels.sort_by_key(|c| (c.adc, c.pin, c.clamp, c.afe_gain, c.input_offset));
         card.updated = crate::util::timestamp();
     }
 
     /// Levels for an input setup: per ADC, the stored entry for its pin and clamp state, else defaults.
     /// `None` when nothing is stored for any active ADC.
-    pub fn levels_for(&self, serial: &str, pins: [u8; 3], clamp: bool, afe_gain: u8) -> Option<Levels> {
+    pub fn levels_for(&self, serial: &str, pins: [u8; 3], clamp: bool, afe_gain: u8, input_offset: u8) -> Option<Levels> {
         let card = self.cards.iter().find(|c| c.serial == serial)?;
         let mut l = Levels::default();
         let mut any = false;
@@ -336,8 +326,8 @@ impl Store {
             if pin == 0 {
                 continue;
             }
-            if let Some(c) = card.channels.iter().find(|c| c.adc as usize == i && c.pin == pin && c.clamp == clamp && c.afe_gain == afe_gain) {
-                l.offset[i] = c.offset;
+            if let Some(c) = card.channels.iter().find(|c| c.adc as usize == i && c.pin == pin && c.clamp == clamp && c.afe_gain == afe_gain && c.input_offset == input_offset) {
+                l.centre[i] = c.centre;
                 l.gain[i] = c.gain;
                 any = true;
             }
@@ -347,7 +337,7 @@ impl Store {
 
     /// How much of an input setup is calibrated: active ADCs, how many of them have a stored entry,
     /// and when the card's calibration was last updated.
-    pub fn lookup(&self, serial: &str, pins: [u8; 3], clamp: bool, afe_gain: u8) -> CalLookup {
+    pub fn lookup(&self, serial: &str, pins: [u8; 3], clamp: bool, afe_gain: u8, input_offset: u8) -> CalLookup {
         let active = pins.iter().filter(|&&p| p != 0).count() as u32;
         let Some(card) = self.cards.iter().find(|c| c.serial == serial) else {
             return CalLookup { active, ..Default::default() };
@@ -356,10 +346,10 @@ impl Store {
             .iter()
             .enumerate()
             .filter(|&(i, &pin)| {
-                pin != 0 && card.channels.iter().any(|c| c.adc as usize == i && c.pin == pin && c.clamp == clamp && c.afe_gain == afe_gain)
+                pin != 0 && card.channels.iter().any(|c| c.adc as usize == i && c.pin == pin && c.clamp == clamp && c.afe_gain == afe_gain && c.input_offset == input_offset)
             })
             .count() as u32;
-        CalLookup { active, matched, updated: card.updated.clone(), levels: self.levels_for(serial, pins, clamp, afe_gain) }
+        CalLookup { active, matched, updated: card.updated.clone(), levels: self.levels_for(serial, pins, clamp, afe_gain, input_offset) }
     }
 }
 
@@ -413,24 +403,22 @@ mod tests {
 
     #[test]
     fn levels_centre() {
-        // Y resting ~95 below z: rest centred, smaller rail distance (to the floor) fills the window
-        let (g, o) = choose_levels(0, false, -95.0);
+        use crate::adv7842::code_of_adc;
+        // Y resting at adc10 300: rest centred, smaller rail distance (to the floor) fills the window
+        let (g, c) = choose_levels(0, false, 300.0);
         let gq = g as f64 / 256.0;
-        assert!((gq - 511.0 * FILL / 303.0).abs() < 0.01, "{gq}");
-        assert!((code_of_x(0, -95.0, g, o) - 512.0).abs() <= 1.0);
-        assert!(code_of_x(0, X_FLOOR, g, o) > 0.0 && code_of_x(0, X_FLOOR, g, o) < 30.0);
+        assert!((gq - 511.0 * FILL / 298.0).abs() < 0.01, "{gq}");
+        assert!((code_of_adc(0, 300.0, g, c) - 512.0).abs() <= 1.0);
+        let floor = code_of_adc(0, ADC_FLOOR, g, c);
+        assert!(floor > 0.0 && floor < 30.0, "{floor}");
         // B/C: same window with half the gain
-        let (gb, ob) = choose_levels(2, false, -95.0);
+        let (gb, cb) = choose_levels(2, false, 300.0);
         assert!((gb as f64 - g as f64 / 2.0).abs() <= 1.0);
-        assert!((code_of_x(2, -95.0, gb, ob) - 512.0).abs() <= 2.0);
-        // round trip of the measurement transform
-        let (gd, od) = (GAIN_DEFAULT[2], OFFSET_DEFAULT[2]);
-        let c = code_of_x(2, -95.0, gd, od);
-        assert!((x_of_code(2, c, gd, od) + 95.0).abs() < 1e-9);
+        assert!((code_of_adc(2, 300.0, gb, cb) - 512.0).abs() <= 2.0);
         // clamp on, ADC0: rest near the bottom, top rail at the top
-        let (gc, oc) = choose_levels(0, true, -150.0);
-        assert!((code_of_x(0, -150.0, gc, oc) - CLAMP_TROUGH_CODE).abs() <= 1.0);
-        assert!(code_of_x(0, X_TOP, gc, oc) <= 1023.0);
+        let (gc, cc) = choose_levels(0, true, 250.0);
+        assert!((code_of_adc(0, 250.0, gc, cc) - CLAMP_TROUGH_CODE).abs() <= 1.0);
+        assert!(code_of_adc(0, ADC_TOP, gc, cc) <= 1023.0);
     }
 
     #[test]
@@ -441,23 +429,24 @@ mod tests {
             pin: 4,
             clamp: false,
             afe_gain: 0x1F,
+            input_offset: 0,
             measured_at: Levels::default(),
-            x_rest: 0.0,
+            adc_rest: 0.0,
             settling: fit_settling(&[0.0], &[1.0]),
             noise_rms: 1.0,
             min: 0,
             max: 0,
-            offset: off,
+            centre: off,
             gain: 0x100,
             note: String::new(),
         };
         s.update("A1", vec![ch(0, 0x210)]);
         s.update("A1", vec![ch(0, 0x220)]);
         assert_eq!(s.cards[0].channels.len(), 1);
-        let l = s.levels_for("A1", [4, 0, 0], false, 0x1F).unwrap();
-        assert_eq!(l.offset[0], 0x220);
-        assert!(s.levels_for("A1", [4, 0, 0], true, 0x1F).is_none());
-        assert!(s.levels_for("B2", [4, 0, 0], false, 0x1F).is_none());
+        let l = s.levels_for("A1", [4, 0, 0], false, 0x1F, 0).unwrap();
+        assert_eq!(l.centre[0], 0x220);
+        assert!(s.levels_for("A1", [4, 0, 0], true, 0x1F, 0).is_none());
+        assert!(s.levels_for("B2", [4, 0, 0], false, 0x1F, 0).is_none());
     }
 
     #[test]

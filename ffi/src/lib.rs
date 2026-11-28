@@ -19,7 +19,7 @@ use mwadc_core::config::{CaptureConfig, KEYS};
 use mwadc_core::fourcc::Format;
 use mwadc_core::log::{self, Level};
 
-pub const API_VERSION: u32 = 4;
+pub const API_VERSION: u32 = 5;
 
 /// `mwadc_audio_start` flag: deliver the line-in locked to the RF clock (API 4).
 pub const AUDIO_LOCK_RF: u32 = 1;
@@ -44,7 +44,7 @@ pub struct Field {
     pub bits: u32,
     pub step: u32,
     pub gain: u16,
-    pub offset: u16,
+    pub centre: u16,
 }
 
 #[repr(C)]
@@ -86,7 +86,7 @@ pub struct CalResult {
     pub rest: f64,
     pub tau_s: f64,
     pub noise_rms: f64,
-    pub offset: u16,
+    pub centre: u16,
     pub gain: u16,
 }
 
@@ -277,7 +277,7 @@ fn fill_info(cfg: &CaptureConfig, levels: Option<&Levels>, clamp: bool, fe: Opti
                 bits: fl.bits,
                 step: if adc == 0 { 1 } else { 2 },
                 gain: fe.gain[adc],
-                offset: fe.offset[adc],
+                centre: fe.centre[adc],
             };
         }
     }
@@ -303,7 +303,7 @@ pub struct CalInfo {
     pub matched: u32,
     pub updated: [c_char; 24],
     pub gain: [u16; 3],
-    pub offset: [u16; 3],
+    pub centre: [u16; 3],
 }
 
 #[no_mangle]
@@ -311,13 +311,13 @@ pub unsafe extern "C" fn mwadc_calibration_lookup(serial: *const c_char, cfg: *c
     guard(-1, || {
         let serial = req_str(serial, "serial")?;
         let c = &cfg.as_ref().ok_or_else(|| anyhow!("config is NULL"))?.0;
-        let l = Store::load_default()?.lookup(serial.trim(), c.active_adc(), c.clamp_on(), c.afe_gain);
+        let l = Store::load_default()?.lookup(serial.trim(), c.active_adc(), c.clamp_on(), c.afe_gain, c.input_offset);
         if let Some(o) = out.as_mut() {
             *o = CalInfo { active: l.active, matched: l.matched, ..Default::default() };
             copy_cstr(&mut o.updated, &l.updated);
             if let Some(lv) = l.levels {
                 o.gain = lv.gain;
-                o.offset = lv.offset;
+                o.centre = lv.centre;
             }
         }
         Ok(l.complete() as c_int)
@@ -629,7 +629,7 @@ mod dev {
                         rest: r.settling.rest,
                         tau_s: r.settling.tau,
                         noise_rms: r.noise_rms,
-                        offset: r.offset,
+                        centre: r.centre,
                         gain: r.gain,
                     };
                 }

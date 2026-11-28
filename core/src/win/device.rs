@@ -165,7 +165,7 @@ impl Device {
             CalibUse::Off => None,
             CalibUse::Auto => calib::Store::load_default()
                 .ok()
-                .and_then(|s| s.levels_for(&self.info.serial, cfg.active_adc(), cfg.clamp_on(), cfg.afe_gain)),
+                .and_then(|s| s.levels_for(&self.info.serial, cfg.active_adc(), cfg.clamp_on(), cfg.afe_gain, cfg.input_offset)),
         };
         let fe = cfg.front_end(cal.as_ref());
         let recipe = Recipe { adc: cfg.active_adc(), pll_div: plan.pll_div, fr_ll: plan.fr_ll, lines: plan.lines, fe, extra: cfg.extra.clone() };
@@ -275,7 +275,7 @@ impl Device {
         Ok(())
     }
 
-    /// Change clamp, anti-alias filters, CP gains and offsets while armed (also while streaming).
+    /// Change clamp, anti-alias filters, CP gains and centres while armed (also while streaming).
     pub fn set_front_end(&mut self, fe: FrontEnd) -> Result<()> {
         let Some(a) = self.armed.as_mut() else { bail!("the card is not armed") };
         if a.recipe.fe == fe {
@@ -323,6 +323,9 @@ impl Device {
         }
         let io30 = self.ks.rd(Map::Io, 0x30)?;
         self.ks.i2c_write(io, 0x30, &[io30 | 0x80])?;
+        // The input offset (AFE 0x11[1:0]) survives the driver's re-initialisation: back to the chip default.
+        let afe11 = self.ks.rd(Map::Afe, 0x11)?;
+        self.ks.i2c_write(Map::Afe.addr(), 0x11, &[(afe11 & !0x03) | 0x02])?;
         self.ch.set_input_source(input)?;
         if let Some(s) = scan {
             self.ch.set_input_scan(s)?;

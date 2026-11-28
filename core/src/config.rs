@@ -4,7 +4,7 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::adv7842::{self, aa_index_for_mhz, FrontEnd, AA_FC_MHZ, AFE_GAIN_NORMAL, AFE_GAIN_WIDE, GAIN_DEFAULT, GAIN_MAX, OFFSET_DEFAULT};
+use crate::adv7842::{self, aa_index_for_mhz, FrontEnd, AA_FC_MHZ, AFE_GAIN_NORMAL, AFE_GAIN_WIDE, CENTRE_DEFAULT, INPUT_OFFSET_CODES, INPUT_OFFSET_DEFAULT, CENTRE_MAX, GAIN_DEFAULT, GAIN_MAX};
 use crate::fourcc::Format;
 use crate::parse::{parse_bool, parse_hz, parse_num, parse_set, parse_u16, RegWrite};
 use crate::timing::{self, ClockPlan};
@@ -20,7 +20,7 @@ pub enum Clamp {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CalibUse {
-    /// Ignore stored calibration: default offsets (channels near mid-scale), gain 1.
+    /// Ignore stored calibration: default levels (output = raw ADC code).
     Off,
     /// Use the stored calibration for this card and input setup when there is one.
     Auto,
@@ -42,10 +42,12 @@ pub struct CaptureConfig {
     pub aa_bw: u8,
     /// AFE 0x0C[4:0] analog gain (shared by all ADCs): 0x1F normal, 0x00 wide input range.
     pub afe_gain: u8,
-    /// CP gain per ADC (2.8 fixed point); `None` = from calibration, else 1.0.
+    /// AFE 0x11[1:0] analog input offset (shared by all ADCs), see `adv7842::INPUT_OFFSET_CODES`.
+    pub input_offset: u8,
+    /// CP gain per ADC (2.8 fixed point); `None` = from calibration, else the default.
     pub gain: [Option<u16>; 3],
-    /// CP offset per ADC; `None` = from calibration, else the mid-scale default.
-    pub offset: [Option<u16>; 3],
+    /// Centre per ADC (12-bit ADC units, see `FrontEnd::centre`); `None` = from calibration, else ADC code 512.
+    pub centre: [Option<u16>; 3],
     pub calibration: CalibUse,
     /// Also capture the card's line-in audio.
     pub audio: bool,
@@ -65,8 +67,9 @@ impl Default for CaptureConfig {
             aa_enable: [false; 3],
             aa_bw: 15,
             afe_gain: AFE_GAIN_NORMAL,
+            input_offset: INPUT_OFFSET_DEFAULT,
             gain: [None; 3],
-            offset: [None; 3],
+            centre: [None; 3],
             calibration: CalibUse::Auto,
             audio: false,
             extra: Vec::new(),
@@ -91,12 +94,13 @@ pub const KEYS: &[(&str, &str)] = &[
     ("aa_bw", "anti-alias corner in MHz (10..145, rounded up to a hardware step)"),
     ("range", "analog input range: normal or wide (≈1.9x, more noise; undocumented AFE 0x0C)"),
     ("afe_gain", "raw analog gain AFE 0x0C[4:0], 0..31 (31 = normal)"),
+    ("input_offset", "analog input offset before the ADCs, shared: +120 (default, idle near mid-scale), +60, 0 or -60 ADC codes"),
     ("gain0", "CP gain ADC0 (0..3.996, applied to 12-bit data), or auto"),
     ("gain1", "CP gain ADC1, or auto"),
     ("gain2", "CP gain ADC2, or auto"),
-    ("offset0", "CP offset ADC0 (0..1023), or auto"),
-    ("offset1", "CP offset ADC1, or auto"),
-    ("offset2", "CP offset ADC2, or auto"),
+    ("centre0", "ADC0 level (ADC code 0..1023.75, in 0.25 steps) placed at output code 512; the gain zooms around it; or auto"),
+    ("centre1", "ADC1 centre, or auto"),
+    ("centre2", "ADC2 centre, or auto"),
     ("calibration", "auto (use stored calibration) or off"),
     ("audio", "also capture line-in audio: on/off"),
     ("set", "extra register write map:reg=val[/mask] (repeatable)"),
@@ -114,15 +118,16 @@ fn parse_gain(v: &str) -> Result<Option<u16>> {
     Ok(Some(raw as u16))
 }
 
-fn parse_offset(v: &str) -> Result<Option<u16>> {
+fn parse_centre(v: &str) -> Result<Option<u16>> {
     if v.eq_ignore_ascii_case("auto") {
         return Ok(None);
     }
-    let o = parse_u16(v)?;
-    if o > 0x3FF {
-        bail!("offset must be 0..1023, got {v}");
+    let c: f64 = v.trim().parse().with_context(|| format!("centre wants an ADC code like 512 or 400.25, got '{v}'"))?;
+    let raw = (c * 4.0).round();
+    if !(0.0..=CENTRE_MAX as f64).contains(&raw) {
+        bail!("centre must be 0..{:.2}, got {v}", CENTRE_MAX as f64 / 4.0);
     }
-    Ok(Some(o))
+    Ok(Some(raw as u16))
 }
 
 impl CaptureConfig {
@@ -173,8 +178,12 @@ impl CaptureConfig {
                 }
                 self.afe_gain = g as u8
             }
+            "input_offset" => {
+                let c: i32 = v.trim().trim_start_matches('+').parse().with_context(|| format!("input_offset wants +120, +60, 0 or -60, got '{v}'"))?;
+                self.input_offset = adv7842::input_offset_field(c).with_context(|| format!("input_offset is +120, +60, 0 or -60, got '{v}'"))?
+            }
             "gain0" | "gain1" | "gain2" => self.gain[idx(&k).unwrap()] = parse_gain(v)?,
-            "offset0" | "offset1" | "offset2" => self.offset[idx(&k).unwrap()] = parse_offset(v)?,
+            "centre0" | "centre1" | "centre2" | "center0" | "center1" | "center2" => self.centre[idx(&k).unwrap()] = parse_centre(v)?,
             "calibration" => {
                 self.calibration = match v.to_ascii_lowercase().as_str() {
                     "auto" | "on" => CalibUse::Auto,
@@ -254,10 +263,10 @@ impl CaptureConfig {
 
     /// Front-end settings: explicit values, else the calibration's, else defaults.
     pub fn front_end(&self, cal: Option<&crate::calib::Levels>) -> FrontEnd {
-        let mut fe = FrontEnd { clamp: self.clamp_on(), aa_enable: self.aa_enable, aa_bw: self.aa_bw, afe_gain: self.afe_gain, ..FrontEnd::default() };
+        let mut fe = FrontEnd { clamp: self.clamp_on(), aa_enable: self.aa_enable, aa_bw: self.aa_bw, afe_gain: self.afe_gain, input_offset: self.input_offset, ..FrontEnd::default() };
         for i in 0..3 {
             fe.gain[i] = self.gain[i].or(cal.map(|c| c.gain[i])).unwrap_or(GAIN_DEFAULT[i]);
-            fe.offset[i] = self.offset[i].or(cal.map(|c| c.offset[i])).unwrap_or(OFFSET_DEFAULT[i]);
+            fe.centre[i] = self.centre[i].or(cal.map(|c| c.centre[i])).unwrap_or(CENTRE_DEFAULT[i]);
         }
         fe
     }
@@ -265,7 +274,7 @@ impl CaptureConfig {
     pub fn describe(&self) -> String {
         let pins: Vec<String> = self.active_adc().iter().map(|&p| if p == 0 { "off".into() } else { format!("Ain{p}") }).collect();
         format!(
-            "{} ADC0/1/2 = {}, clamp {}{}, AA {} ({} MHz), range {}",
+            "{} ADC0/1/2 = {}, clamp {}{}, AA {} ({} MHz), range {}, input offset {:+}",
             self.format.name(),
             pins.join("/"),
             if self.clamp_on() { "on" } else { "off" },
@@ -276,7 +285,8 @@ impl CaptureConfig {
                 AFE_GAIN_NORMAL => "normal".to_string(),
                 AFE_GAIN_WIDE => "wide".to_string(),
                 g => format!("afe {g:#04x}"),
-            }
+            },
+            INPUT_OFFSET_CODES[self.input_offset as usize & 3]
         )
     }
 }
@@ -297,8 +307,14 @@ mod tests {
         assert!(!c.clamp_on(), "auto clamp off with two ADCs");
         c.set("aa_bw", "40").unwrap();
         assert_eq!(c.aa_bw, 7);
+        c.set("input_offset", "+60").unwrap();
+        assert_eq!(c.input_offset, 1);
+        assert!(c.set("input_offset", "50").is_err());
         c.set("gain0", "2").unwrap();
         assert_eq!(c.gain[0], Some(0x200));
+        c.set("centre1", "400.25").unwrap();
+        assert_eq!(c.centre[1], Some(1601));
+        assert!(c.set("centre1", "1024").is_err());
         c.set("gain0", "auto").unwrap();
         assert_eq!(c.gain[0], None);
         assert!(c.set("adc0", "comp-pb").and_then(|_| c.validate()).is_err());

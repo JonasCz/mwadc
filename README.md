@@ -34,7 +34,7 @@ Needs Rust with the MSVC toolchain (<https://rustup.rs>).
 scripts\build.cmd                         # Windows: builds the CLI, dist\mwadc.exe, stages LibMWCapture.dll
 dist\mwadc.exe list
 dist\mwadc.exe -b 0 probe                 # read-only survey
-dist\mwadc.exe -b 0 calibrate             # silent inputs: store per-input offsets/gains
+dist\mwadc.exe -b 0 calibrate             # silent inputs: store per-input centres/gains
 dist\mwadc.exe -b 0 capture --seconds 10  # capture, then restore the card (-o key=value: mwadc options)
 dist\mwadc.exe export <session>           # per-channel .s16 (any OS)
 scripts/check.sh                          # macOS/Linux: Windows type-check + unit tests
@@ -45,17 +45,22 @@ needed to build.
 
 ### MISRC-GUI
 
-This repository is developed here and mirrored into MISRC-GUI as `third_party/mwadc` (which is never edited there).
-With a MISRC-GUI checkout next to this one:
+This repository is developed here and copied into MISRC-GUI, where these files are never edited: everything as
+`third_party/mwadc`, except `misrc-gui/`, which holds the GUI's own Magewell files (`input/gui_mwadc.c/.h`, the
+capture backend; `ui/gui_ui_mwadc.c/.h`, the settings panel with all its texts) and goes to `misrc_tools/misrc_gui/`.
+The `ENABLE_MWADC` hooks in other GUI files and the meson options stay MISRC-GUI's. With a MISRC-GUI checkout next to
+this one:
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
 ```
 
-builds `dist\mwadc.exe`, mirrors this working tree (committed or not) into `..\MISRC-GUI\third_party\mwadc` (adding
-an `AGENTS.md`/`CLAUDE.md` there that points back here), and builds the GUI with `mwadc_ffi.dll` (MSYS2 UCRT64 meson,
-`-Dmwadc=enabled`; meson runs `scripts/meson-cargo.py`, which builds only the C API crate). Nothing is committed in
-MISRC-GUI. `-MisrcGui <path>`, `-SkipCli`, `-SkipSync`, `-SkipGui` adjust it (see the script header).
+builds `dist\mwadc.exe`, copies this working tree (committed or not) into `..\MISRC-GUI` (adding an
+`AGENTS.md`/`CLAUDE.md` to `third_party/mwadc` that points back here), and builds the GUI with `mwadc_ffi.dll` (MSYS2
+UCRT64 meson, `-Dmwadc=enabled`; meson runs `scripts/meson-cargo.py`, which builds only the C API crate). Nothing is
+committed in MISRC-GUI. If a file there was changed since the last copy (an upstream merge, a maintainer's edit), the
+script copies nothing, shows the diff and stops: bring the change in here first, or pass `-Force` to overwrite it.
+`-MisrcGui <path>`, `-SkipCli`, `-SkipSync`, `-SkipGui` adjust it (see the script header).
 
 ## Documentation (`docs/`)
 
@@ -71,7 +76,7 @@ MISRC-GUI. `-MisrcGui <path>`, `-SkipCli`, `-SkipSync`, `-SkipGui` adjust it (se
 | 11 | `11-stock-driver-raw-capture.md` | How the stock driver works and the capture sequence; rates, frame sizes, sample format |
 | 12 | `12-mwadc.md` | The `mwadc` tool: build, commands, what it writes, output files, helpers |
 | 13 | `13-analog-inputs.md` | Analog clamp, usable swing, one vs. two RF channels, board options, bandwidth |
-| 14 | `14-front-end-gain.md` | Measured data path: CP gain (12-bit), analog range (AFE 0x0C), offsets, anti-alias filters, calibration math |
+| 14 | `14-front-end-gain.md` | Measured data path: CP gain (12-bit), analog range (AFE 0x0C), centre (manual clamp), anti-alias filters, calibration math |
 
 ## Conventions
 

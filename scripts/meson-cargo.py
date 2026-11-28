@@ -54,13 +54,25 @@ def main(argv):
         if not os.path.isfile(src):
             sys.stderr.write("meson-cargo.py: cargo did not produce %s\n" % src)
             return 1
-        shutil.copy2(src, out)
+        copy_if_changed(src, out)
         # mwadc.exe -> mwadc.pdb, mwadc_ffi.dll -> mwadc_ffi.pdb (MSVC toolchain only)
         stem = os.path.splitext(os.path.basename(src))[0].replace("-", "_")
         pdb = os.path.join(built, stem + ".pdb")
         if os.path.isfile(pdb):
-            shutil.copy2(pdb, os.path.join(os.path.dirname(out), os.path.basename(pdb)))
+            copy_if_changed(pdb, os.path.join(os.path.dirname(out), os.path.basename(pdb)))
     return 0
+
+
+def copy_if_changed(src, dst):
+    """Copy unless dst is already this build (same size and mtime): a running GUI keeps
+    mwadc_ffi.dll locked, which only matters when there is something new to copy."""
+    try:
+        s, d = os.stat(src), os.stat(dst)
+        if s.st_size == d.st_size and int(s.st_mtime) == int(d.st_mtime):
+            return
+    except OSError:
+        pass
+    shutil.copy2(src, dst)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
  *   open    -> a card channel (by rotary-switch board number or SDK index)
  *   arm     -> program the card for raw capture with a configuration and leave it in capture
  *              mode. Arming again with the same clock/geometry/inputs only updates the front end
- *              (clamp, anti-alias filters, gains, offsets) and works while streaming; anything else
+ *              (clamp, anti-alias filters, gains, centres) and works while streaming; anything else
  *              needs the stream stopped and re-locks the card (a few seconds).
  *   start   -> frames arrive on an mwadc thread through the frame callback
  *   stop    -> stream ends; the card stays armed (inputs stay settled)
@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define MWADC_API_VERSION 4
+#define MWADC_API_VERSION 5
 
 #if defined(_WIN32) && !defined(MWADC_STATIC)
 #  define MWADC_FN __declspec(dllimport)
@@ -72,7 +72,7 @@ typedef struct {
     uint32_t bits;
     uint32_t step;
     uint16_t gain;           /* CP gain, 2.8 fixed point (0x100 = 1.0) */
-    uint16_t offset;         /* CP offset */
+    uint16_t centre;         /* ADC level at output code 512, 12-bit ADC units (4 per ADC code) (API 5) */
 } mwadc_field;
 
 typedef struct {
@@ -108,7 +108,7 @@ typedef struct {
     double   rest;           /* resting level (fit), output codes at neutral levels */
     double   tau_s;          /* settling time constant, 0 = flat */
     double   noise_rms;      /* codes rms with no input */
-    uint16_t offset;         /* chosen CP offset */
+    uint16_t centre;         /* chosen centre, 12-bit ADC units (API 5) */
     uint16_t gain;           /* chosen CP gain (2.8) */
 } mwadc_cal_result;
 
@@ -208,7 +208,7 @@ typedef struct {
     uint32_t matched;        /* of those, how many have a stored calibration */
     char     updated[24];    /* UTC YYYYmmdd-HHMMSS of the card's last calibration, "" if none */
     uint16_t gain[3];        /* levels that would be applied (defaults where unmatched) */
-    uint16_t offset[3];
+    uint16_t centre[3];      /* (API 5) */
 } mwadc_cal_info;
 
 /* Returns 1 when every active ADC is calibrated, 0 when not (or partly), -1 on error. (API 2) */

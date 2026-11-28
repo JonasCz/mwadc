@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
     CHECK(mw.arm(d, c, &info));
     printf("armed: %u x %u, stride %u, %.6f MSPS, clamp %d, calibrated %d, A lsb %u gain %#x off %#x, C lsb %u gain %#x off %#x\n",
            info.cx, info.cy, info.stride, info.sample_rate_hz / 1e6, info.clamp, info.calibrated,
-           info.field[0].lsb, info.field[0].gain, info.field[0].offset, info.field[2].lsb, info.field[2].gain, info.field[2].offset);
+           info.field[0].lsb, info.field[0].gain, info.field[0].centre, info.field[2].lsb, info.field[2].gain, info.field[2].centre);
     CHECK(mw.start(d, 0, on_frame, NULL));
     uint64_t f1 = stream_for(d, 1500);
     printf("stream: %llu frames in 1.5 s (expect ~%.0f)\n", (unsigned long long)f1, 1.5 * info.sample_rate_hz / ((double)info.cx * info.cy));
@@ -212,8 +212,8 @@ int main(int argc, char **argv) {
         int k = mw.calibrate(d, c, cal_s, 0, on_progress, NULL, res, 3);
         CHECK(k);
         for (int i = 0; i < k; i++)
-            printf("cal ADC%u Ain%u: rest %.1f tau %.1f noise %.2f -> gain %#x offset %#x\n", res[i].adc, res[i].pin,
-                   res[i].rest, res[i].tau_s, res[i].noise_rms, res[i].gain, res[i].offset);
+            printf("cal ADC%u Ain%u: rest %.1f tau %.1f noise %.2f -> gain %#x centre %#x\n", res[i].adc, res[i].pin,
+                   res[i].rest, res[i].tau_s, res[i].noise_rms, res[i].gain, res[i].centre);
     }
     mw.config_free(c);
     mw.close(d);

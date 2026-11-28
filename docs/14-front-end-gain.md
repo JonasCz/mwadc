@@ -15,6 +15,9 @@ A:   out = clamp(OFF_A + G·x, 0, 1023)
 B/C: out = clamp(2·(OFF_BC + G·x) − 1024, 0, 1022)     (even codes only)
 ```
 
+- Re-checked 2026-11-28 (board 0, a loud RF signal on Component Y clipping both rails, clamp off, gains 0.75 /
+  0.375 so the rails land inside the output): the rails sit at x ≈ −398 and ≈ +623.5 (adc10 ≈ 0 and ≈ 1022) on
+  ADC0, ADC1 and ADC2 alike, with Y on all three at once or on one ADC alone. The ADC range is the whole 10-bit ADC.
 - With gain 0 the output is exactly OFF (A) or 2·OFF − 1024 (B/C).
 - The offset is added after the gain. A gain change pivots the output around code OFF, which is analog level z
   (≈ 39 % up the ADC range), not around the resting level. With the clamp off, Y rests ≈ 90–100 codes below z, so its
@@ -83,9 +86,39 @@ Sensitivity ≈ 0.531 + 0.0151 × code:
 
 **No effect or not useful:**
 
-- **CP manual clamp values (0x6C–0x70):** no effect on this path.
+- **CP manual clamp values (0x6C–0x70):** no effect with the recipe's 0x6C = 0xE0, but see §3a.
 - **CP_PREC (0x77[7:6]):** 11 gives a 12-bit CP output, of which the FPGA keeps the top 10. 10 gives 8 bits. Keep 11.
 - **Noise-shaped truncation (CP 0x36[5]):** acts only with CP_PREC = 00, and the effect is negligible.
+
+## 3a. The pivot z is the digital fine clamp value (CP 0x6C[4])
+
+Measured 2026-11-28 (board 0, an RF signal on Component Y into all three ADCs, clamp off, each case between two
+baseline captures because the signal's mean drifts by up to ±30 steps). CP 0x6C bit 4 is marked reserved in UG-214
+(register default 0x10). It decides whether the manual clamp values CLMP_A/B/C (0x6C[3:0]–0x70, 12-bit, subtracted
+before the gain, UG-214 §10.2) are used:
+
+| CP 0x6C | CLMP_A/B/C | Mean x, relative to the baseline (0x6C = 0xE0, values 0) |
+|---|---|---|
+| 0xC0 (manual, bit 4 = 0) | 0 | +0 (ignored) |
+| 0xC2 / 0xE2 (bit 4 = 0) | 0x200 | +0 (ignored, frozen or not) |
+| 0xD0 (manual, bit 4 = 1) | 0 | **+400** |
+| 0xF0 (manual, frozen, bit 4 = 1) | 0 | **+400** |
+| 0xD2 (manual, bit 4 = 1) | 0x200 | **+272** (= 400 − 0x200/4) |
+
+- The shifts are identical on A, B and C, scale with the gain (checked at 0.5 and 1.0), and leave the signal's
+  amplitude unchanged: a pure subtraction before the gain.
+- So with bit 4 = 0 (the recipe since 0.2, and the 0x6C/0x6D latch order does not matter) the CP subtracts a fixed
+  internal value of ≈ 1592–1600 in 12-bit terms, which is the z ≈ 398 of §1. With bit 4 = 1 and CLMP = 0 nothing is
+  subtracted: x = adc10, so the gain pivots around ADC code 0 and the output is OFF + G·adc10 (A).
+- CLMP is a pre-gain offset in 12-bit ADC units, so it can choose which part of the ADC range a high gain zooms into
+  without touching the post-gain offset. Since 2026-11-28 `mwadc` uses it as the **centre**: CLMP = centre, and the
+  post-gain offsets are fixed at A 512, B/C 768, so out = 512 + k·G·(adc10 − centre/4) (k = 1 on A, 2 on B/C). The
+  defaults (centre 0x800 = 512, gain 1.0 / 0.5) output the raw ADC code; verified on the card.
+- Auto (0x00, 0x10) and frozen-auto (0x30) gave the baseline as well.
+- Rails, confirmed the same day with the RF clipping both ADC rails (0x6C = 0xD0, CLMP = 0): the ADC floor reads
+  adc10 ≈ 1.3–2 and the top ≈ 1022.7–1023 on A, B and C, so x = adc10 with no pivot. At gain 1 / offset 0 (A) and gain
+  0.5 / offset 512 (B/C) the output is the raw ADC: 2..1023 on A, 2..1022 on B/C. The baseline (bit 4 = 0) in the same
+  session put the rails at x = −398.7 / +622.7, so the built-in clamp value is ≈ 400 (≈ 0x640 in 12-bit).
 
 ## 4. Anti-alias filters (AFE 0x05[2:0], 0x06[5], 0x07[7:5])
 
@@ -114,7 +147,7 @@ Focusrite. With the clamp on, the clamp acts as a nonlinear DC restore:
 With the clamp on, ADC0 also shows rare jumps (up to 72 codes at gain 2, 9 in 0.3 s) that never occur with the clamp
 off.
 
-## 5. Defaults since `mwadc` 0.2
+## 5. Defaults since `mwadc` 0.2 (superseded by the centre, §3a)
 
 | Register | Value | Effect |
 |---|---|---|
@@ -150,6 +183,66 @@ swing (≈ 780 steps):
 
 So clamp-off is the default for RF until the clamp-on behaviour is understood. `clamp=auto` turns the clamp on only for
 a single ADC0 channel, where the extra swing may be worth it. The GUI's help text says so.
+
+### Analog alternatives to the clamp (checked 2026-11-28)
+
+Looking for a way to centre the input in the analog domain without the clamp's distortion. Board 0, an RF signal
+on Component Y (172..667, not clipping), 20 s `calibrate --no-save` runs (resting level from the per-frame means):
+
+| Setup | ADC level of the mean | Fit residual |
+|---|---|---|
+| Y on ADC0, clamp off | 413 | 0.12 |
+| Y on ADC0, clamp on | 407 | 0.79 |
+| Y on ADC0, clamp on, CP 0xC6 = 0x10, 0xC7 = 0x01 (clamp window start/duration, UG-206) | 411 | 0.15 |
+| Y on ADC0, clamp on, CP 0xC7 = 0xFF | 407 | 0.41 |
+| Y on ADC1, clamp off / on | 381 / 391 | 0.11 / 1.17 |
+| Y on ADC2, clamp on | 400 | 0.34 |
+| clamp off, IO 0x30 = 0x00 (bit 3, CURRENT_CLAMP_EN in the ADV7604) | same as 0x08 | |
+
+- With this source the clamp hardly moves the DC level, on any ADC: the level is set by the source and the input
+  network, not by a register. No documented register sets a clamp target or an input bias (UG-214 §6.2.2: clamping
+  "does not require user programming"; the current clamps are SDP-only).
+- The clamp window registers have no visible effect on the level; IO 0x30 bit 3 has none either.
+- Routing one pin to several ADCs with the clamp on clamps it several ways at once (ADC0 and ADC1/2 have different
+  targets): avoid it in clamp tests.
+- What is left: the digital offset (§3a), re-centring pulses (doc 13 §6), or a bias network on the board (doc 13 §7).
+  Not swept yet: the undocumented AFE registers 0x01, 0x07[4:0], 0x0D–0x11 (a bias change would need ≥ 30 s per step,
+  as the input settles with τ ≈ 28 s).
+
+### Undocumented AFE registers: an analog input offset (2026-11-28)
+
+Single-bit sweep of AFE 0x01, 0x07, 0x0D–0x13 and CP 0xC5 on board 0, inputs idle (Y/Pr/Pb resting at raw ADC
+≈ 390/415/370), clamp off, each write held 6–30 s while streaming and then restored. Defaults read while capturing:
+0x07 = FF, 0x0D = 13, 0x0E = 00, 0x0F = 90, 0x10 = 30, 0x11 = 82, 0x13 = 00.
+
+- **AFE 0x11[1:0]: input offset**, 2-bit, the same on all three ADCs, instant, no settling, noise unchanged:
+
+  | 0x11[1:0] | 00 | 01 | 10 (default) | 11 |
+  |---|---|---|---|---|
+  | Shift (raw ADC codes, 0x0C = 0x1F) | +118 | +59 | 0 | −60 |
+
+  At AFE 0x0C = 0x00 the 00 step is +62 (ratio 0.525 ≈ the 0.531 sensitivity), so it is added **before the analog
+  gain**: an input-referred analog DC shift. 00 puts the idle inputs at ≈ 508/533/488, near mid-scale. Bits 7:2 do
+  nothing. Checked with a 1 kHz sine on Y, toggling 0x11 live while streaming (inputs drift after each arm, so
+  separate captures cannot be compared):
+
+  | | 0x11 = 82 (default) | 0x11 = 80 (00) |
+  |---|---|---|
+  | AFE 0x0C = 0x00, unclipped: min / max / mean / rms | 120–130 / 774–784 / 443–453 / 218 | 185–188 / 840–844 / 509–512 / 218 |
+  | AFE 0x0C = 0x1F, clipping: ADC rails | 2 / 1023 | 2 / 1023 |
+  | THD (unclipped, separate captures) | −22.5 dB | −22.9 dB |
+
+  The waveform moves as a whole with the amplitude unchanged, the ADC rails stay put (only which side clips
+  changes), and the distortion is the same. `mwadc` exposes it as `input_offset` (+120/+60/0/−60, default +120) and the
+  GUI as "Input offset" under the analog front end. The −22 dB THD is the test tone itself, which was too loud for the
+  input (≈ 1.1× full scale at the pin, strong H2); see doc 13 §8 on the Focusrite's out-of-band noise.
+- **AFE 0x0F[7:4]: a reference / full-scale trim** (scales about mid-scale, slightly per ADC): 0x1 ≈ +39 %, 0x5
+  ≈ +17 %, 0x9 (default) 0, 0xD ≈ −13 %, 0xF ≈ −18 % (estimated from the idle shifts); bit 7 = 0 gives odd per-ADC
+  values. Bits 3:0 shift by ≤ 5 codes.
+- **AFE 0x0E bits 4, 5, 7**: large, per-ADC, partly slow shifts (bit 7 ≈ −340): test or bias modes, leave at 0.
+- **AFE 0x01 bits 3, 5, 6, 7**: break the ADC data (front-end power-downs); bits 0–2 ≤ 5 codes.
+- AFE 0x0D, 0x07[4:2], 0x13: small effects in the 6 s holds that did not reproduce in 30 s holds (the inputs' own
+  drift); AFE 0x10, 0x12 low bits, 0x11[7:2], CP 0xC5: no effect.
 
 ## 5b. Effective bits
 

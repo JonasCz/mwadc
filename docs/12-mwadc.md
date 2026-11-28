@@ -35,7 +35,7 @@ mwadc -b 0 probe                             read-only survey: SDK state, ADV784
                                              map dumps, BAR0 basics
 mwadc -b 0 status [--watch 0.5]              signal state, CP map address, clamp bit, capture control word
 mwadc -b 0 capture [options]                 capture raw samples, then restore the card
-mwadc -b 0 calibrate [options]               measure the resting levels with silent inputs, store offsets (§6)
+mwadc -b 0 calibrate [options]               measure the resting levels with silent inputs, store centres/gains (§6)
 mwadc options                                list the -o key=value capture options
 mwadc -b 0 reset                             restore the card after an interrupted capture
 mwadc export <session> [--kind s16|u16]      one continuous sample file per ADC (any OS)
@@ -60,7 +60,7 @@ mwadc -b 0 bar0 <offset> [count]             read FPGA registers (known-safe off
 | `--set map:reg=val[/mask]` | | extra ADV7842 writes after the recipe (CP writes reach the real CP) |
 | `--settle` | 0 | seconds to wait after arming before recording (clamp-off inputs settle with τ ≈ 28 s) |
 | `--pool` | 6 | frame buffers between the card and the file writer |
-| `-o key=value` | | any capture option (repeatable; `mwadc options` lists them), e.g. `-o aa=on -o aa_bw=16`, `-o range=wide`, `-o gain0=1.5`, `-o offset0=0x200`, `-o calibration=off` |
+| `-o key=value` | | any capture option (repeatable; `mwadc options` lists them), e.g. `-o aa=on -o aa_bw=16`, `-o range=wide`, `-o gain0=1.5`, `-o centre0=300`, `-o calibration=off` |
 
 Option keys (shared by the CLI, the C API and MISRC-GUI):
 
@@ -71,8 +71,9 @@ Option keys (shared by the CLI, the C API and MISRC-GUI):
 | `aa`, `aa0`–`aa2`, `aa_bw` | anti-alias filters (doc 14 §4): enable all / per ADC, corner in MHz (rounded up to a hardware step: 10, 12, 14, 16, 27, 32, 36, 41, 59 … 145) |
 | `range` | analog input range: `normal` (AFE 0x0C = 0x1F) or `wide` (0x00, ≈ 1.9×, more noise; doc 14 §3) |
 | `afe_gain` | the same register raw, 0–31 |
-| `gain0`–`gain2` | CP gain per ADC, 0–3.996, applied to 12-bit data (doc 14 §2); `auto` = from calibration, else the default |
-| `offset0`–`offset2` | CP offset per ADC, 0–1023; `auto` = from calibration, else the default |
+| `input_offset` | analog input offset before the ADCs (undocumented AFE 0x11[1:0], doc 14), shared: `+120` (default: idle inputs near mid-scale), `+60`, `0` (the chip default), `-60` ADC codes |
+| `centre0`–`centre2` | per ADC, the ADC level (code 0–1023.75, 0.25 steps) placed at output code 512; the gain zooms around it (doc 14 §3a); `auto` = from calibration, else 512 |
+| `gain0`–`gain2` | CP gain per ADC, 0–3.996, applied to 12-bit data (doc 14 §2); `auto` = from calibration, else the default (1.0 ADC0, 0.5 ADC1/2) |
 | `calibration` | `auto` (apply the stored calibration for this card, inputs, clamp and range) or `off` |
 | `set` | an extra register write `map:reg=val[/mask]` |
 
@@ -104,9 +105,9 @@ Recipe on the real CP (all volatile; undone by the restore and the input re-sele
 | IO 0x05 bit 3 | 0 | real samples during blanking |
 | CP 0xBD bit 4 | 1 | DPP bypass |
 | AFE 0x05–0x07 | AA filters off (or as set) | full bandwidth |
-| CP 0x6C–0x70 | manual digital clamp, 0 | nothing subtracted |
+| CP 0x6C–0x70 | manual digital clamp with 0x6C[4] = 1; CLMP = centre (default 0x800 = ADC code 512), or calibrated (one block) | subtracted before the gain (doc 14 §3a) |
 | CP 0x73–0x76 | gain A 1.0, B/C 0.5, or calibrated (one block) | B/C on A's scale (doc 14 §1) |
-| CP 0x77–0x7A | offsets A 0x18F, B/C 0x2C8, or calibrated (one block) | each ADC's full range onto ≈ 0..1022 |
+| CP 0x77–0x7A | offsets A 512, B/C 768 (fixed, one block) | the centre lands on output code 512; at the default levels the output is the raw ADC code |
 | IO 0x30 bit 7 | clamp on/off | analog voltage clamp |
 
 Then the map alias, the fake STDI bytes and the custom timing (doc 11 §3). Restore: maps back, our custom timing removed,
@@ -150,21 +151,21 @@ each frame it records each active ADC's mean, AC rms, minimum and maximum, using
 - **Shorter runs**: τ is fixed at 28 s. Shorter runs cannot separate τ from R; an unconstrained fit of a 20 s run
   wandered to τ = 100 s and a wrong rest.
 
-**What it chooses.** The resting level R gives the ADC level `x_rest`, and from that the gain and offset (doc 14 §6):
+**What it chooses.** The resting level R gives the ADC level of the rest, and from that the centre and gain (doc 14 §6):
 
-- **Clamp off:** the rest goes to mid-window, and the swing to the nearer ADC rail fills 95 % of half the window.
+- **Clamp off:** the rest is the centre (mid-window), and the swing to the nearer ADC rail fills 95 % of half the window.
 - **Clamp on (ADC0):** the trough goes near code 0, and the swing to the top rail fills the window.
 
 **Where it is stored.** `%APPDATA%\mwadc\calibration.json` (`$MWADC_CALIBRATION` or `--store` overrides it), per card
 serial and per ADC, keyed by pin, clamp state and analog range (`afe_gain`), because each of these moves the resting
 level. `capture` (and the GUI) apply it automatically when the key matches (`calibration=auto`, the default); explicit
-`gainN` / `offsetN` win.
+`gainN` / `centreN` win. Stores from before the centre (version 1, CP offsets) are ignored.
 
 **Settling.** With the clamp off, inputs settle with τ ≈ 28 s after every arm, and the CLI restores the card after
 each run. A CLI capture right after arming therefore starts off-centre and drifts into place; use `--settle 60`. The
 GUI keeps the card armed between captures, so it stays settled.
 
-Measured (board 0, Focusrite idle on Y/Pb):
+Measured (board 0, Focusrite idle on Y/Pb; levels from before the centre, as gain and CP offset):
 
 | ADC | Rest (default levels) | ADC level | τ | Gain | Offset |
 |---|---|---|---|---|---|
@@ -184,7 +185,7 @@ A 1 kHz tone recorded afterwards came out 1.50× and 1.62× larger, as predicted
   position.
 - **Re-arming:**
   - With the same clock, geometry and inputs, `mwadc_arm` only changes the front end (clamp, anti-alias, range, gains,
-    offsets), and this works while streaming.
+    centres), and this works while streaming.
   - Anything else must wait until the stream is stopped, and it re-locks the card.
 - `mwadc_calibrate` runs the calibration above, with a progress callback.
 - **Line-in audio** (API 3, flags API 4): `mwadc_audio_start(dev, flags, callback, user, &info)` /
@@ -229,16 +230,16 @@ Settings → **Magewell ADC** (each row shows a one-line description under its n
 
 | Group | Setting | Values | What it does | Config key |
 |---|---|---|---|---|
-| Inputs | Channel A | Y / CVBS / S-Y (ADC0), Pr / CVBS / Y (ADC1), Pb / Pr / S-C / Y (ADC2) | Jack and ADC for channel A. ADC0 is the 10-bit channel; ADC1/ADC2 carry 9 bits (doc 14 §1). Only jacks the ADC can reach are offered. | `mwadc_input_a` |
-| | Channel B | as A, on another ADC, or Off | Second channel. Off with A on ADC0 allows rates above 100 MSPS. | `mwadc_input_b` |
-| | Sample rate | 20, 28.6, 35.8, 40, 50, 64, 80, 100 MSPS; 120, 140, 160 (one channel) | Two channels: up to 100 MSPS (RG10, PCIe limit, doc 11 §4). One channel on ADC0: up to 160 MSPS (Y16). A rate above what the inputs allow is capped. | `mwadc_rate_hz` |
-| Analog front end | Clamp | Auto / On / Off | The analog clamp, one switch for all ADCs. Auto turns it on for a single ADC0 channel and off for two. On has known problems (doc 14 §5a). | `mwadc_clamp` (0/1/2) |
-| | Input range | Normal / Wide | Analog gain (AFE 0x0C): Wide gives ≈ 1.9× more input before clipping, with ≈ 1.7× more noise. Calibrations are kept per range. | `mwadc_input_range` (0/1) |
-| | Anti-alias filter | Off, 10, 16, 27, 41, 59, 91, 145 MHz | The ADCs' low-pass, on the channels in use. 10–27 MHz are useful; 41 MHz and up act as off below 20 MHz. | `mwadc_aa_mhz` |
-| Levels | Gain A / Gain B | Auto, 0.25–3.99× | CP gain on the 12-bit data: it adds real resolution and caps at ≈ 4×. Auto uses the calibrated gain, else the default (1.0 on ADC0, 0.5 on ADC1/2). Changing it moves the DC level (doc 14 §1). | `mwadc_gain_a_pct`, `mwadc_gain_b_pct` (0 = auto) |
-| Calibration | Calibrate | | Measures where the selected inputs settle with nothing playing (40 s, capture stopped) and stores levels for this card. | `--mwadc-calibrate <s>` |
-| | Use calibration | On / Off / Not done | Applies the stored levels. The status line shows "done ‹date›" for this card's serial, inputs, clamp and range, or what is missing. It cannot be switched on before a calibration exists. | `mwadc_use_calibration` |
-| Audio | Line-in audio | On / Off | The card's audio jack as audio CH1 (L) / CH2 (R), 48 kHz, 24 bit. Applies at the next capture start. | `mwadc_line_audio` (default true) |
+| Inputs | Channel A | CVBS (ADC0, ADC1), Component Y (ADC0, ADC1, ADC2), Component Pb (ADC2), Component Pr (ADC1, ADC2), S-video Y (ADC0), S-video C (ADC2), by jack then ADC | Jack and ADC for channel A. ADC0 is the 10-bit channel; ADC1/ADC2 carry 9 bits (doc 14 §1). | `mwadc_input_a` |
+| | Channel B | as A, on another ADC, or Off | Second channel (3-channel capture: mwadc CLI). Off with A on ADC0 allows rates above 100 MSPS. | `mwadc_input_b` |
+| | Sample rate | 20, 28.6, 35.8, 40, 50, 64, 80, 100 MSPS; 120, 140, 160 (one channel) | Two channels: up to 100 MSPS (RG10, PCIe limit, doc 11 §4). One channel on ADC0: up to 160 MSPS (Y16). | `mwadc_rate_hz` |
+| Analog front end | Low-pass | Off, 10, 16, 27, 41, 59, 91, 145 MHz | The ADCs' analog low-pass, shared by all ADCs. | `mwadc_aa_mhz` |
+| | Input offset | +120, +60, 0, −60 | Analog DC shift before the ADCs (AFE 0x11[1:0]), shared; +120 (default) puts an idle input near mid-scale. | `mwadc_input_offset` |
+| Levels | Analog gain | 0–31 | AFE 0x0C, shared: 31 = most sensitive (default), 0 ≈ 1.9× input range with more noise (doc 14 §3). | `mwadc_afe_gain` |
+| | Offset (per channel) | −511.75 … +512 ADC codes | Added to the ADC code before the digital gain (sent as `centreN` = 512 − offset): removes a DC offset, or centres the signal before zooming in with the gain. 0 (default) at the minimum gain outputs the raw ADC code. | `mwadc_offset0..2` (quarter codes) |
+| | Digital gain (per channel) | 1.0–3.996 (ADC0), 0.5–3.996 (ADC1/2) | CP gain on the 12-bit data: real extra resolution up to ≈ 4×. | `mwadc_gain0..2` (256 = 1.0) |
+
+The clamp is always off and stored calibrations are not used: levels are set by hand and apply live while capturing.
 
 Verified on the card (`--select-device "board N" … --auto-record 3`), all with 0 drops:
 

@@ -1,14 +1,23 @@
 <#
 .SYNOPSIS
-  Build the mwadc CLI, mirror this repository into MISRC-GUI (third_party/mwadc) and build MISRC-GUI.
+  Build the mwadc CLI, copy mwadc into MISRC-GUI and build MISRC-GUI.
 
 .DESCRIPTION
   1. scripts\build.ps1: dist\mwadc.exe (no MISRC-GUI dependency).
-  2. Mirror the working tree of this repository (tracked files plus new files git does not ignore, so
-     uncommitted changes are included) into <MisrcGui>\third_party\mwadc. Files there that this
-     repository no longer has are deleted; files MISRC-GUI's git ignores there (target\, docs\datasheets\)
-     are left alone. AGENTS.md and CLAUDE.md are written into the mirror so that people and coding
-     agents working in MISRC-GUI make mwadc changes here instead. Nothing is committed in MISRC-GUI.
+  2. Copy the working tree of this repository (tracked files plus new files git does not ignore, so
+     uncommitted changes are included) into the MISRC-GUI checkout:
+       misrc-gui\<path>  -> misrc_tools\misrc_gui\<path>   (the GUI's Magewell backend and settings panel)
+       everything else   -> third_party\mwadc\<path>       (a mirror: files mwadc no longer has are deleted;
+                                                            files MISRC-GUI's git ignores there are kept)
+     AGENTS.md and CLAUDE.md are written into third_party\mwadc so that people and coding agents working
+     in MISRC-GUI make these changes here instead. Nothing is committed in MISRC-GUI.
+
+     Conflicts: the hash of every file as last copied is kept in .misrc-gui-sync.json (git-ignored). A
+     file in MISRC-GUI that differs from both that copy and this repository's version was changed in
+     MISRC-GUI (an upstream merge, the maintainer, an edit made there); so is a file that only exists
+     in the mirror there. Then nothing is copied: the script shows the differences and stops. Bring
+     those changes into this repository (once both sides match, the file is in sync again), or pass
+     -Force to overwrite them.
   3. Build MISRC-GUI's misrc_gui target and mwadc_ffi.dll (meson -Dmwadc=enabled; no mwadc.exe) with the
      MSYS2 UCRT64 toolchain.
 
@@ -24,6 +33,9 @@
 .PARAMETER Msys2
   MSYS2 root (its ucrt64\bin has meson, ninja and gcc).
 
+.PARAMETER Force
+  Copy even over files that were changed in MISRC-GUI (their changes are lost).
+
 .PARAMETER SkipCli / SkipSync / SkipGui
   Leave out a step.
 
@@ -36,6 +48,7 @@ param(
     [string]$BuildDir = ".deps\build-gui",
     [string[]]$MesonArgs = @("-Drtlsdr=disabled", "-Dmodern_monitor_codecs=disabled"),
     [string]$Msys2 = "C:\msys64",
+    [switch]$Force,
     [switch]$SkipCli,
     [switch]$SkipSync,
     [switch]$SkipGui
@@ -46,6 +59,9 @@ if (-not $MisrcGui) { $MisrcGui = Join-Path (Split-Path -Parent $root) "MISRC-GU
 $MisrcGui = (Resolve-Path $MisrcGui).Path
 $mirrorRel = "third_party/mwadc"
 $mirror = Join-Path $MisrcGui $mirrorRel
+$guiPrefix = "misrc-gui/"                  # in this repository
+$guiTarget = "misrc_tools/misrc_gui/"      # in MISRC-GUI
+$stateFile = Join-Path $root ".misrc-gui-sync.json"
 $upstreamUrl = "https://github.com/JonasCz/mwadc"
 
 function Invoke-Checked([string]$exe, [string[]]$argv) {
@@ -62,52 +78,103 @@ function Get-GitFiles([string]$repo, [string[]]$pathspec) {
     @(($out -join "") -split "`0" | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $repo $_) -PathType Leaf) })
 }
 
+function Get-Hash([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+
 # ---- 1. CLI -------------------------------------------------------------------------------------
 if (-not $SkipCli) {
     Write-Host "== mwadc CLI"
     & (Join-Path $PSScriptRoot "build.ps1")
 }
 
-# ---- 2. mirror into MISRC-GUI -------------------------------------------------------------------
+# ---- 2. copy into MISRC-GUI ---------------------------------------------------------------------
 if (-not $SkipSync) {
-    Write-Host "== mirror $root -> $mirror"
+    Write-Host "== copy $root -> $MisrcGui"
     if (-not (Test-Path (Join-Path $MisrcGui "misrc_tools\meson.build"))) {
         throw "$MisrcGui does not look like a MISRC-GUI checkout (no misrc_tools\meson.build)"
     }
-    $generated = @("AGENTS.md", "CLAUDE.md")
-    $src = Get-GitFiles $root @(".")
-    foreach ($g in $generated) {
-        if ($src -contains $g) { throw "$g exists in mwadc; it is generated in the mirror only" }
-    }
-    $keep = @{}
-    foreach ($f in $src + $generated) { $keep[$f] = $true }
+    $generatedNames = @("AGENTS.md", "CLAUDE.md")
+    $generated = @{}
+    foreach ($g in $generatedNames) { $generated["$mirrorRel/$g"] = $true }
 
-    # delete mirror files this repo no longer has (only ones MISRC-GUI's git would track)
-    $removed = 0
+    # MISRC-GUI path (relative, '/') -> source file in this repository
+    $pairs = [ordered]@{}
+    foreach ($f in (Get-GitFiles $root @("."))) {
+        if ($generatedNames -contains $f) { throw "$f exists in mwadc; it is generated in the mirror only" }
+        if ($f.StartsWith($guiPrefix)) { $dst = $guiTarget + $f.Substring($guiPrefix.Length) }
+        else { $dst = "$mirrorRel/$f" }
+        $pairs[$dst] = Join-Path $root $f
+    }
+
+    # hashes as last copied into this checkout
+    $allState = @{}
+    if (Test-Path $stateFile) {
+        $json = Get-Content -Raw $stateFile | ConvertFrom-Json
+        foreach ($co in $json.PSObject.Properties) {
+            $h = @{}
+            foreach ($p in $co.Value.PSObject.Properties) { $h[$p.Name] = $p.Value }
+            $allState[$co.Name] = $h
+        }
+    }
+    $stateKey = $MisrcGui.ToLowerInvariant()
+    $state = if ($allState.ContainsKey($stateKey)) { $allState[$stateKey] } else { @{} }
+
+    # files to delete: in the mirror but no longer here, or copied before and no longer here
+    $deletes = @{}
     if (Test-Path $mirror) {
         foreach ($f in (Get-GitFiles $MisrcGui @($mirrorRel))) {
-            $rel = $f.Substring($mirrorRel.Length + 1)
-            if (-not $keep.ContainsKey($rel)) {
-                Remove-Item -LiteralPath (Join-Path $MisrcGui $f) -Force
-                $removed++
+            if (-not $pairs.Contains($f) -and -not $generated.ContainsKey($f)) { $deletes[$f] = $true }
+        }
+    }
+    foreach ($f in $state.Keys) {
+        if (-not $pairs.Contains($f) -and (Test-Path -LiteralPath (Join-Path $MisrcGui $f))) { $deletes[$f] = $true }
+    }
+
+    # check everything before writing anything
+    $copies = @(); $conflicts = @()
+    foreach ($dst in $pairs.Keys) {
+        $src = $pairs[$dst]
+        $to = Join-Path $MisrcGui $dst
+        if (-not (Test-Path -LiteralPath $to)) { $copies += $dst; continue }
+        $hd = Get-Hash $to
+        if ($hd -eq (Get-Hash $src)) { continue }
+        if ($state[$dst] -eq $hd -or $Force) { $copies += $dst }
+        else { $conflicts += [pscustomobject]@{ Path = $dst; Src = $src; Kind = "changed in MISRC-GUI" } }
+    }
+    foreach ($dst in @($deletes.Keys | Sort-Object)) {
+        $hd = Get-Hash (Join-Path $MisrcGui $dst)
+        if (-not ($state[$dst] -eq $hd -or $Force)) {
+            $kind = if ($state.ContainsKey($dst)) { "changed in MISRC-GUI, removed in mwadc" } else { "only in MISRC-GUI" }
+            $conflicts += [pscustomobject]@{ Path = $dst; Src = $null; Kind = $kind }
+            $deletes.Remove($dst)
+        }
+    }
+    if ($conflicts.Count -gt 0) {
+        Write-Host ""
+        Write-Host "These files were changed in MISRC-GUI since the last copy (or never came from mwadc):" -ForegroundColor Red
+        foreach ($c in $conflicts) {
+            Write-Host "  $($c.Path)  ($($c.Kind))" -ForegroundColor Red
+            if ($c.Src) {
+                # - this repository, + MISRC-GUI
+                & git --no-pager diff --no-index --stat --patch -- $c.Src (Join-Path $MisrcGui $c.Path) | Out-Host
             }
         }
-        # drop directories left empty (deepest first), but not ignored build output
+        throw ("$($conflicts.Count) conflict(s), nothing copied. Bring the MISRC-GUI changes into mwadc " +
+               "(diffs above: - mwadc, + MISRC-GUI) and run again, or pass -Force to overwrite them.")
+    }
+
+    # copy (byte for byte, so LF line endings stay LF) and delete
+    foreach ($dst in $copies) {
+        $to = Join-Path $MisrcGui $dst
+        $dir = Split-Path -Parent $to
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        Copy-Item -LiteralPath $pairs[$dst] -Destination $to -Force
+    }
+    foreach ($dst in $deletes.Keys) { Remove-Item -LiteralPath (Join-Path $MisrcGui $dst) -Force }
+    if (Test-Path $mirror) {
+        # drop directories left empty in the mirror (deepest first)
         Get-ChildItem $mirror -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending |
             Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } |
             ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
-    }
-
-    # copy (byte for byte, so LF line endings stay LF)
-    $copied = 0
-    foreach ($f in $src) {
-        $from = Join-Path $root $f
-        $to = Join-Path $mirror $f
-        $dir = Split-Path -Parent $to
-        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-        $same = (Test-Path -LiteralPath $to) -and
-            ((Get-FileHash -LiteralPath $from).Hash -eq (Get-FileHash -LiteralPath $to).Hash)
-        if (-not $same) { Copy-Item -LiteralPath $from -Destination $to -Force; $copied++ }
     }
 
     $rev = (& git -C $root rev-parse --short HEAD).Trim()
@@ -117,24 +184,30 @@ if (-not $SkipSync) {
 
 Everything in this directory is copied from the standalone mwadc repository,
 $upstreamUrl (commit $rev$dirty), by that repository's
-``scripts/build-all.ps1``. The next sync overwrites any change made here and deletes files
-that mwadc does not have.
+``scripts/build-all.ps1``. So are the GUI's Magewell files, from its ``misrc-gui/`` folder:
+``misrc_tools/misrc_gui/input/gui_mwadc.c``, ``gui_mwadc.h`` (the capture backend) and
+``misrc_tools/misrc_gui/ui/gui_ui_mwadc.c``, ``gui_ui_mwadc.h`` (the settings panel and its texts).
 
-**Coding agents and contributors:** make changes to mwadc (``core/``, ``cli/``, the C API in
-``ffi/`` and ``ffi/include/mwadc.h``, ``docs/``, ``tools/``, ``scripts/``) in
-$upstreamUrl, then run its ``scripts/build-all.ps1`` to bring them here.
-If you only have this checkout, describe the needed mwadc change instead of editing these files.
+**Coding agents and contributors:** make changes to these files in $upstreamUrl,
+then run its ``scripts/build-all.ps1`` to bring them here. The script refuses to copy over a file
+that was changed here, so an edit made here has to be ported to mwadc first. If you only have this
+checkout, describe the needed change instead of editing these files.
 
-The MISRC-GUI side of the integration belongs to MISRC-GUI and is edited here as usual:
-``misrc_tools/misrc_gui/input/gui_mwadc.c``, ``gui_mwadc.h`` and the ``mwadc`` parts of
-``misrc_tools/meson.build`` / ``meson_options.txt``.
+The rest of the integration belongs to MISRC-GUI and is edited here as usual: the ``ENABLE_MWADC``
+hooks in other GUI files and the ``mwadc`` parts of ``misrc_tools/meson.build`` / ``meson_options.txt``.
 "@
     $note = $note -replace "`r`n", "`n"
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    foreach ($g in $generated) {
+    foreach ($g in $generatedNames) {
         [IO.File]::WriteAllText((Join-Path $mirror $g), $note + "`n", $utf8)
     }
-    Write-Host "mirrored $($src.Count) files ($copied updated, $removed removed); MISRC-GUI changes are not committed"
+
+    $newState = @{}
+    foreach ($dst in $pairs.Keys) { $newState[$dst] = Get-Hash $pairs[$dst] }
+    $allState[$stateKey] = $newState
+    [IO.File]::WriteAllText($stateFile, ($allState | ConvertTo-Json -Depth 4) + "`n", $utf8)
+    Write-Host ("copied $($pairs.Count) files ($($copies.Count) updated, $($deletes.Count) removed); " +
+                "MISRC-GUI changes are not committed")
 }
 
 # ---- 3. MISRC-GUI (GUI + mwadc_ffi.dll, no mwadc CLI) -------------------------------------------

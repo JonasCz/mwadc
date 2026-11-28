@@ -66,7 +66,7 @@ pub enum Cmd {
     },
     /// Capture raw ADC samples (no external sync, gapless), then put the card back to normal
     Capture(CaptureArgs),
-    /// Measure where each input settles with nothing playing and store offsets/gains for it
+    /// Measure where each input settles with nothing playing and store centres/gains for it
     Calibrate(CalibrateArgs),
     /// Put the card back to normal after an interrupted capture
     Reset,

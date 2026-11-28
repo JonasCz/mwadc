@@ -183,24 +183,55 @@ fn step(op: Op, why: impl Into<String>) -> Step {
     Step { op, why: why.into() }
 }
 
-/// Measured data path with the CP pre-gain bypassed (docs/14 §1): with `x = adc10 − Z_CODE`
-/// (ADC floor at x = −398, top at +624, same on A/B/C) and G = gain/256,
+/// Measured data path (docs/14 §1, §3a), CP pre-gain bypassed, digital fine clamp manual (CP 0x6C[4] = 1):
+/// with `x = adc10 − C/4` (C = the 12-bit clamp value CLMP_A/B/C, our "centre") and G = gain/256,
 ///   A:   out = clamp(OFF_A + G·x, 0, 1023)
 ///   B/C: out = clamp(2·(OFF_BC + G·x) − 1024, 0, 1022)   (even codes only)
+/// The post-gain offsets are fixed (`OUT_OFFSET`) so that ADC level C/4 lands on output code
+/// `OUT_MID` on every channel: out = OUT_MID + k·G·(adc10 − C/4), k = 1 (A) or 2 (B/C).
 /// The gain acts on 12-bit data before the 12→10-bit cut, so G > 1 is real resolution.
-pub const Z_CODE: f64 = 398.0;
-pub const X_FLOOR: f64 = -398.0;
-pub const X_TOP: f64 = 624.0;
+/// ADC rails (adc10), measured with a clipping RF signal, the same on A/B/C.
+pub const ADC_FLOOR: f64 = 2.0;
+pub const ADC_TOP: f64 = 1023.0;
+/// Output code the centre lands on.
+pub const OUT_MID: f64 = 512.0;
+/// CP offsets A/B/C (0x77..0x7A), fixed: A out = 512 + G·x, B/C out = 2·(768 + G·x) − 1024 = 512 + 2G·x.
+pub const OUT_OFFSET: [u16; 3] = [512, 768, 768];
 
-/// Default levels: the whole ADC range of every channel onto ≈ 0..1022 (gain A 1.0, B/C 0.5 so B/C
-/// have A's scale; offsets put the floor at code 0). Measured on the card (docs/14).
+/// Default levels: the output is the raw ADC code on every channel (gain A 1.0, B/C 0.5 so B/C
+/// have A's scale; centre = ADC code 512 lands on output code 512).
 pub const GAIN_DEFAULT: [u16; 3] = [0x100, 0x080, 0x080];
-pub const OFFSET_DEFAULT: [u16; 3] = [0x18F, 0x2C8, 0x2C8];
+/// Centre (CLMP, 12-bit ADC units: 4 per adc10 step), 0..4095.
+pub const CENTRE_DEFAULT: [u16; 3] = [2048; 3];
+pub const CENTRE_MAX: u16 = 4095;
+
+/// Output code (unclipped) of ADC level `adc10` on ADC `adc` under these levels.
+pub fn code_of_adc(adc: usize, adc10: f64, gain: u16, centre: u16) -> f64 {
+    let k = if adc == 0 { 1.0 } else { 2.0 };
+    OUT_MID + k * gain as f64 / 256.0 * (adc10 - centre as f64 / 4.0)
+}
+
+/// ADC level (adc10) behind an output code under these levels.
+pub fn adc_of_code(adc: usize, code: f64, gain: u16, centre: u16) -> f64 {
+    let k = if adc == 0 { 1.0 } else { 2.0 };
+    centre as f64 / 4.0 + (code - OUT_MID) / (k * gain.max(1) as f64 / 256.0)
+}
 
 /// AFE 0x0C[4:0]: undocumented analog gain (≈ binary weighted, sensitivity ≈ 0.531 + 0.0151·code).
 /// 0x1F = ADI default ("normal"); 0x00 ≈ 1.9× wider input range ("wide"), at ≈ 1.7× more input-referred noise.
 pub const AFE_GAIN_NORMAL: u8 = 0x1F;
 pub const AFE_GAIN_WIDE: u8 = 0x00;
+
+/// AFE 0x11[1:0]: undocumented analog input offset, added before the analog gain and the same on every ADC
+/// (docs/14). Field value -> nominal shift in ADC codes at AFE 0x0C = 0x1F (measured +118/+59/0/−60).
+pub const INPUT_OFFSET_CODES: [i32; 4] = [120, 60, 0, -60];
+/// +120: idle inputs (resting ≈ 390–415 without it) sit near mid-scale.
+pub const INPUT_OFFSET_DEFAULT: u8 = 0;
+
+/// AFE 0x11[1:0] field value for a nominal shift (+120, +60, 0, −60).
+pub fn input_offset_field(codes: i32) -> Option<u8> {
+    INPUT_OFFSET_CODES.iter().position(|&c| c == codes).map(|i| i as u8)
+}
 
 pub fn afe_gain_sensitivity(code: u8) -> f64 {
     0.531 + 0.0151 * (code & 0x1F) as f64
@@ -219,10 +250,13 @@ pub struct FrontEnd {
     pub aa_bw: u8,
     /// CP manual gain A/B/C (ADC0/1/2), 2.8 fixed point: 0x100 = 1.0, max 0x3FF.
     pub gain: [u16; 3],
-    /// CP offset A/B/C (ADC0/1/2), 10 bits.
-    pub offset: [u16; 3],
+    /// Centre A/B/C (ADC0/1/2): CP manual clamp value, 12-bit ADC units, subtracted before the gain;
+    /// that ADC level lands on output code `OUT_MID`.
+    pub centre: [u16; 3],
     /// AFE 0x0C[4:0] analog gain (`AFE_GAIN_NORMAL` / `AFE_GAIN_WIDE`), shared by all ADCs.
     pub afe_gain: u8,
+    /// AFE 0x11[1:0] analog input offset (`INPUT_OFFSET_CODES`), shared by all ADCs.
+    pub input_offset: u8,
 }
 
 /// -3 dB corner of each anti-alias response index (UG-214 Table 10), MHz.
@@ -238,7 +272,7 @@ pub const GAIN_MAX: u16 = 0x3FF;
 
 impl Default for FrontEnd {
     fn default() -> Self {
-        FrontEnd { clamp: false, aa_enable: [false; 3], aa_bw: 15, gain: GAIN_DEFAULT, offset: OFFSET_DEFAULT, afe_gain: AFE_GAIN_NORMAL }
+        FrontEnd { clamp: false, aa_enable: [false; 3], aa_bw: 15, gain: GAIN_DEFAULT, centre: CENTRE_DEFAULT, afe_gain: AFE_GAIN_NORMAL, input_offset: INPUT_OFFSET_DEFAULT }
     }
 }
 
@@ -260,11 +294,21 @@ impl FrontEnd {
             Op::Rmw { map: Map::Afe, reg: 0x0C, mask: 0x1F, val: self.afe_gain & 0x1F },
             format!("analog gain (undocumented AFE 0x0C[4:0]) {:#04x}: sensitivity {:.3}", self.afe_gain & 0x1F, afe_gain_sensitivity(self.afe_gain)),
         ));
-        // Gain and offset values latch on their second byte; one block write keeps the three in step.
+        let io = self.input_offset & 3;
+        v.push(step(
+            Op::Rmw { map: Map::Afe, reg: 0x11, mask: 0x03, val: io },
+            format!("analog input offset (undocumented AFE 0x11[1:0]) {io}: {:+} codes", INPUT_OFFSET_CODES[io as usize]),
+        ));
+        // Clamp, gain and offset values latch on their second byte; one block write keeps the three in step.
+        let [ca, cb, cc] = self.centre.map(|c| c.min(CENTRE_MAX));
+        v.push(step(
+            Op::Seq { map: cp, reg: 0x6C, vals: clamp_bytes(ca, cb, cc) },
+            format!("digital fine clamp manual (0x6C[4] = 1), centre A/B/C {:.2}/{:.2}/{:.2}", ca as f64 / 4.0, cb as f64 / 4.0, cc as f64 / 4.0),
+        ));
         let [ga, gb, gc] = self.gain.map(|g| g.min(GAIN_MAX));
         v.push(step(Op::Seq { map: cp, reg: 0x73, vals: gain_bytes(ga, gb, gc) }, format!("manual gain A/B/C {:.3}/{:.3}/{:.3}", ga as f64 / 256.0, gb as f64 / 256.0, gc as f64 / 256.0)));
-        let [oa, ob, oc] = self.offset.map(|o| o & 0x3FF);
-        v.push(step(Op::Seq { map: cp, reg: 0x77, vals: offset_bytes(oa, ob, oc) }, format!("CP offsets A/B/C {oa:#x}/{ob:#x}/{oc:#x}")));
+        let [oa, ob, oc] = OUT_OFFSET;
+        v.push(step(Op::Seq { map: cp, reg: 0x77, vals: offset_bytes(oa, ob, oc) }, format!("CP offsets A/B/C {oa}/{ob}/{oc} (centre -> code 512)")));
         v.push(step(
             Op::Rmw { map: Map::Io, reg: 0x30, mask: 0x80, val: if self.clamp { 0x80 } else { 0 } },
             format!("analog voltage clamp {}", if self.clamp { "on" } else { "off" }),
@@ -339,7 +383,6 @@ impl Recipe {
         v.push(step(Op::Write { map: Map::Io, reg: 0x02, val: 0x12 }, "RGB full range in, RGB out (CSC pass-through)"));
         v.push(step(Op::Rmw { map: Map::Io, reg: 0x05, mask: 0x08, val: 0x00 }, "DATA_BLANK_EN = 0 (real samples during blanking)"));
         v.push(step(Op::Rmw { map: Map::Cp, reg: 0xBD, mask: 0x10, val: 0x10 }, "DPP_BYPASS_EN = 1"));
-        v.push(step(Op::Seq { map: Map::Cp, reg: 0x6C, vals: vec![0xE0, 0, 0, 0, 0] }, "digital fine clamp manual, 0 subtracted"));
         v.extend(self.fe.steps(Map::Cp));
         v.extend(self.extra.iter().map(|w| step(w.op(), "user register write")));
         v
@@ -364,6 +407,12 @@ pub fn gain_bytes(a: u16, b: u16, c: u16) -> Vec<u8> {
         (((b & 0x03F) << 2) | ((c & 0x300) >> 8)) as u8,
         (c & 0x0FF) as u8,
     ]
+}
+
+/// CP 0x6C..0x70: CLMP_A_MAN = CLMP_BC_MAN = 1, not frozen, bit 4 = 1 (reserved, default 1: without it
+/// the manual values are ignored and the CP subtracts ≈ 1600, docs/14 §3a), CLMP_A/B/C 12 bits each.
+pub fn clamp_bytes(a: u16, b: u16, c: u16) -> Vec<u8> {
+    vec![0xD0 | ((a >> 8) & 0x0F) as u8, (a & 0xFF) as u8, ((b >> 4) & 0xFF) as u8, (((b & 0x0F) << 4) | ((c >> 8) & 0x0F)) as u8, (c & 0xFF) as u8]
 }
 
 /// CP 0x77..0x7A, same packing as mainline `adv76xx_set_offset`; CP_PREC (0x77[7:6]) = 3 as the lib leaves it.
@@ -395,8 +444,9 @@ pub const WATCH: &[(Map, u8, &str)] = &[
     (Map::Afe, 0x04, "ADC2_SW[7:4] / ADC3_SW[3:0]"),
     (Map::Afe, 0x05, "AA_FILTER_EN[3:0]"),
     (Map::Afe, 0x0C, "undocumented: ADC range / CP core gain (ADI: 0x1F digitizer, 0x0D HDMI)"),
+    (Map::Afe, 0x11, "undocumented: analog input offset[1:0] (10 = 0, 00 = +120 codes)"),
     (Map::Afe, 0x12, "undocumented: ADC noise shaping (ADI: 0x63 digitizer, 0xFB HDMI)"),
-    (Map::Cp, 0x6C, "CLMP_A_MAN[7] BC_MAN[6] FREEZE[5] A[11:8]"),
+    (Map::Cp, 0x6C, "CLMP_A_MAN[7] BC_MAN[6] FREEZE[5] manual values used[4] A[11:8]"),
     (Map::Cp, 0x73, "GAIN_MAN[7] AGC_MAN[6] A_GAIN[9:4]"),
     (Map::Cp, 0x3E, "CP core pre-gain (ADI: 0x04 graphics, 0x00 HDMI)"),
     (Map::Cp, 0x40, "CP core pre-gain (ADI: 0x5C graphics)"),
@@ -423,6 +473,18 @@ mod tests {
     #[test]
     fn gain_unity_matches_mainline() {
         assert_eq!(gain_bytes(0x100, 0x100, 0x100), vec![0xD0, 0x04, 0x01, 0x00]);
+    }
+
+    #[test]
+    fn default_levels_are_raw_adc() {
+        for adc in 0..3 {
+            for x in [ADC_FLOOR, 300.0, ADC_TOP] {
+                let c = code_of_adc(adc, x, GAIN_DEFAULT[adc], CENTRE_DEFAULT[adc]);
+                assert!((c - x).abs() < 1e-9, "ADC{adc} {x} -> {c}");
+                assert!((adc_of_code(adc, c, GAIN_DEFAULT[adc], CENTRE_DEFAULT[adc]) - x).abs() < 1e-9);
+            }
+        }
+        assert_eq!(clamp_bytes(0x123, 0x456, 0x789), vec![0xD1, 0x23, 0x45, 0x67, 0x89]);
     }
 
     #[test]
@@ -455,8 +517,9 @@ mod tests {
         assert_eq!(find(Map::Io, 0x16), Some(vec![0x87, 0x90]));
         assert_eq!(find(Map::Cp, 0x90), Some(vec![0x6A]));
         assert_eq!(find(Map::Cp, 0xAB), Some(vec![0x80, 0x00]));
-        // full-range default levels, as verified on the card (docs/14)
-        assert_eq!(find(Map::Cp, 0x77), Some(vec![0xD8, 0xFB, 0x22, 0xC8]));
+        // default levels: output = raw ADC code (docs/14 §3a)
+        assert_eq!(find(Map::Cp, 0x6C), Some(vec![0xD8, 0x00, 0x80, 0x08, 0x00]), "manual clamp, centre 512 on A/B/C");
+        assert_eq!(find(Map::Cp, 0x77), Some(vec![0xE0, 0x0C, 0x03, 0x00]), "offsets 512/768/768");
         assert_eq!(find(Map::Cp, 0x73), Some(vec![0xD0, 0x02, 0x00, 0x80]));
         assert_eq!(find(Map::Cp, 0x3E), Some(vec![0x00]), "pre-gain bypassed");
     }

@@ -392,7 +392,7 @@ fn capture(o: &DeviceOpts, a: CaptureArgs) -> Result<()> {
     );
     let mut notes = vec![format!("clock {}", armed.plan.describe()), format!("setup {}", cfg.describe()), format!("levels {}", {
         let fe = armed.front_end();
-        format!("gain {:?} offset {:?}", fe.gain, fe.offset)
+        format!("gain {:?} centre {:?}", fe.gain, fe.centre)
     })];
     if sum.period_100ns > 0 {
         let implied = geo.samples_per_frame() as f64 / (sum.period_100ns as f64 * 1e-7);

@@ -8,6 +8,7 @@ use anyhow::{bail, Result};
 
 use super::device::Device;
 use super::stream::{FrameRef, StreamOptions};
+use crate::adv7842::adc_of_code;
 use crate::calib::{self, choose_levels, fit_settling, ChannelCal, FrameStats, Levels, Store};
 use crate::config::{CalibUse, CaptureConfig};
 use crate::say;
@@ -38,12 +39,13 @@ pub fn calibrate(dev: &mut Device, cfg: &CaptureConfig, opts: &CalibrateOptions,
     c.calibration = CalibUse::Off;
     let neutral = Levels::default();
     c.gain = neutral.gain.map(Some);
-    c.offset = neutral.offset.map(Some);
+    c.centre = neutral.centre.map(Some);
     c.audio = false;
     let armed = dev.arm(&c)?;
     let geo = armed.geometry.clone();
     let clamp = armed.recipe.fe.clamp;
     let afe_gain = armed.recipe.fe.afe_gain;
+    let input_offset = armed.recipe.fe.input_offset;
     let pins = armed.recipe.adc;
     say!("calibrating {:.0} s with no input: {}", opts.seconds, c.describe());
 
@@ -87,25 +89,25 @@ pub fn calibrate(dev: &mut Device, cfg: &CaptureConfig, opts: &CalibrateOptions,
         let noise_rms = noise[noise.len() / 2];
         let min = stats.iter().map(|s| s.min[adc]).min().unwrap_or(0);
         let max = stats.iter().map(|s| s.max[adc]).max().unwrap_or(0);
-        let x_rest = calib::x_of_code(adc, fit.rest, neutral.gain[adc], neutral.offset[adc]);
-        let (gain, offset) = choose_levels(adc, clamp, x_rest);
+        let adc_rest = adc_of_code(adc, fit.rest, neutral.gain[adc], neutral.centre[adc]);
+        let (gain, centre) = choose_levels(adc, clamp, adc_rest);
         let mut note = String::new();
         if fit.tau > 0.0 && fit.tau > t.last().copied().unwrap_or(0.0) {
             note = format!("settling τ {:.0} s is longer than the measurement: resting level extrapolated", fit.tau);
         }
         say!(
-            "  ADC{adc} (Ain{pin}): rest {:.1} = ADC level {:+.0} (τ {:.1} s, fit residual {:.2}, last {:.1}), noise {:.2} rms, codes {min}..{max} -> offset {:#x}, gain {:.3}{}",
+            "  ADC{adc} (Ain{pin}): rest {:.1} = ADC level {:.0} (τ {:.1} s, fit residual {:.2}, last {:.1}), noise {:.2} rms, codes {min}..{max} -> centre {:.2}, gain {:.3}{}",
             fit.rest,
-            x_rest,
+            adc_rest,
             fit.tau,
             fit.residual,
             fit.last,
             noise_rms,
-            offset,
+            centre as f64 / 4.0,
             gain as f64 / 256.0,
             if note.is_empty() { String::new() } else { format!(" ({note})") }
         );
-        out.push(ChannelCal { adc: adc as u8, pin, clamp, afe_gain, measured_at: neutral, settling: fit, noise_rms, x_rest, min, max, offset, gain, note });
+        out.push(ChannelCal { adc: adc as u8, pin, clamp, afe_gain, input_offset, measured_at: neutral, settling: fit, noise_rms, adc_rest, min, max, centre, gain, note });
     }
 
     if opts.save {
@@ -119,7 +121,7 @@ pub fn calibrate(dev: &mut Device, cfg: &CaptureConfig, opts: &CalibrateOptions,
     // Apply the new levels right away.
     let mut fe = dev.armed().map(|a| a.recipe.fe).unwrap_or_default();
     for ch in &out {
-        fe.offset[ch.adc as usize] = ch.offset;
+        fe.centre[ch.adc as usize] = ch.centre;
         fe.gain[ch.adc as usize] = ch.gain;
     }
     dev.set_front_end(fe)?;
