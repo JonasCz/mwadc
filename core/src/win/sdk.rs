@@ -278,8 +278,8 @@ sdk_api! {
 static API: OnceLock<Api> = OnceLock::new();
 
 /// Load the SDK DLL: explicit path, next to mwadc.exe, then the DLL search path. The release
-/// `LibMWCapture.dll` comes with the Magewell runtime (`MWCaptureRT.exe`); the SDK installer
-/// itself only puts the debug `LibMWCaptured.dll` into System32.
+/// `LibMWCapture.dll` comes with the Magewell runtime (`MWCaptureRT.exe`). The SDK installer's
+/// debug `LibMWCaptured.dll` is deliberately not used.
 pub fn load(explicit: Option<&Path>) -> Result<&'static Api> {
     if let Some(a) = API.get() {
         return Ok(a);
@@ -295,7 +295,6 @@ pub fn load(explicit: Option<&Path>) -> Result<&'static Api> {
             candidates.push(dir.join("LibMWCapture.dll"));
         }
         candidates.push(PathBuf::from("LibMWCapture.dll"));
-        candidates.push(PathBuf::from("LibMWCaptured.dll"));
     }
     let mut errs = Vec::new();
     for c in &candidates {
@@ -308,7 +307,14 @@ pub fn load(explicit: Option<&Path>) -> Result<&'static Api> {
         }
     }
     bail!(
-        "could not load the Magewell SDK DLL. Tried:\n{}\nInstall the Magewell Capture runtime (MWCaptureRT.exe from the SDK) or pass --dll <path to LibMWCapture.dll>",
+        "The Magewell runtime (LibMWCapture.dll) needed to use the card is not installed.\n\
+         \n\
+         Download and install MWCaptureRT.exe from:\n\
+         https://github.com/jonasCz/mwadc/releases\n\
+         \n\
+         (Or point mwadc at an existing copy with --dll <path> or the MWADC_SDK_DLL environment variable.)\n\
+         \n\
+         Locations tried:\n{}",
         errs.join("\n")
     )
 }

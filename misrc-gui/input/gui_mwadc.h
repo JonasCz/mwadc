@@ -113,6 +113,16 @@ bool gui_mwadc_available(void);
 // Enumerate cards. Returns the count (0 when the DLL or SDK is missing).
 int gui_mwadc_enumerate(mwadc_gui_device_t *devices, int max_devices);
 
+// True when the last enumeration failed because the Magewell Capture SDK runtime
+// (LibMWCapture.dll) is not installed AND a supported card (Pro Capture HDMI/DVI/AIO) is in the
+// machine (seen on the PCI bus without the SDK). The GUI then lists the card with board index -1;
+// selecting it or starting a capture on it shows gui_mwadc_show_sdk_missing(). gui_mwadc_missing_card()
+// is that card's model name.
+bool gui_mwadc_sdk_missing(void);
+const char *gui_mwadc_missing_card(void);
+// Dialog: install MWCaptureRT.exe from https://github.com/jonasCz/mwadc/releases.
+void gui_mwadc_show_sdk_missing(void);
+
 // Open (if needed), arm with the current settings and start streaming into
 // BUF_CAPTURE_RF + extraction + display. Returns 0 on success.
 int gui_mwadc_start(gui_app_t *app, int board);

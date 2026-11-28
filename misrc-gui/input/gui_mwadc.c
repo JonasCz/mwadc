@@ -36,6 +36,7 @@
 #include "../processing/gui_extract.h"
 #include "../processing/gui_display_thread.h"
 #include "../output/gui_record.h"
+#include "../ui/gui_popup.h"
 #include "../net/gui_monitor_audio.h"
 #include "../../common/buffer_manager.h"
 #include "../../common/threading.h"
@@ -220,12 +221,72 @@ unsigned gui_mwadc_card_of_product(unsigned product_id) {
     }
 }
 
+static bool s_sdk_missing;
+static char s_missing_card[48];
+
+bool gui_mwadc_sdk_missing(void) { return s_sdk_missing; }
+const char *gui_mwadc_missing_card(void) { return s_missing_card; }
+
+void gui_mwadc_show_sdk_missing(void) {
+    char msg[512];
+    snprintf(msg, sizeof msg,
+             "A Magewell %s was found, but the Magewell runtime (LibMWCapture.dll) needed to use it "
+             "is not installed.\n\n"
+             "Download and install MWCaptureRT.exe from:\n"
+             "https://github.com/jonasCz/mwadc/releases\n\n"
+             "Then restart MISRC GUI.",
+             s_missing_card[0] ? s_missing_card : "Pro Capture card");
+    gui_popup_info("Magewell runtime not installed", msg);
+}
+
+// A supported Magewell card (PCI 1CD7:0002/0003/0004) on the bus, found without the SDK from the
+// Windows device tree (cfgmgr32; only the driver is needed). Writes its model name; false if none.
+static bool pci_find_card(char *name, size_t n) {
+    void *h = LoadLibraryW(L"cfgmgr32.dll");
+    if (!h) return false;
+    unsigned long (__stdcall *size_fn)(unsigned long *, const char *, unsigned long);
+    unsigned long (__stdcall *list_fn)(const char *, char *, unsigned long, unsigned long);
+    void *p = GetProcAddress(h, "CM_Get_Device_ID_List_SizeA");
+    memcpy(&size_fn, &p, sizeof p);
+    p = GetProcAddress(h, "CM_Get_Device_ID_ListA");
+    memcpy(&list_fn, &p, sizeof p);
+    if (!size_fn || !list_fn) return false;
+    // CM_GETIDLIST_FILTER_ENUMERATOR (1) | CM_GETIDLIST_FILTER_PRESENT (0x100): present PCI devices.
+    const unsigned long flags = 0x101;
+    unsigned long len = 0;
+    if (size_fn(&len, "PCI", flags) != 0 || len < 2) return false;
+    char *buf = malloc(len);
+    if (!buf) return false;
+    bool found = false;
+    if (list_fn("PCI", buf, len, flags) == 0) {
+        for (const char *id = buf; *id; id += strlen(id) + 1) {
+            unsigned dev;
+            if (strncmp(id, "PCI\\VEN_1CD7&DEV_", 17) != 0 || sscanf(id + 17, "%4x", &dev) != 1) continue;
+            const char *model = dev == 4 ? "Pro Capture HDMI" : dev == 3 ? "Pro Capture DVI"
+                              : dev == 2 ? "Pro Capture AIO" : NULL;
+            if (!model) continue;
+            snprintf(name, n, "%s", model);
+            found = true;
+            break;
+        }
+    }
+    free(buf);
+    return found;
+}
+
 int gui_mwadc_enumerate(mwadc_gui_device_t *devices, int max_devices) {
+    s_sdk_missing = false;
+    s_missing_card[0] = 0;
     if (!gui_mwadc_available()) return 0;
     mwadc_device_info info[8];
     int n = mw.list(NULL, info, 8);
     if (n < 0) {
-        fprintf(stderr, "[MWADC] list: %s\n", mw.last_error());
+        const char *err = mw.last_error();
+        fprintf(stderr, "[MWADC] list: %s\n", err);
+        // mwadc's "SDK runtime not found" error names the DLL; other failures do not.
+        // Only worth telling the user when a supported card is actually in the machine.
+        s_sdk_missing = strstr(err, "LibMWCapture.dll") != NULL &&
+                        pci_find_card(s_missing_card, sizeof s_missing_card);
         return 0;
     }
     int out = 0;
@@ -678,6 +739,10 @@ static void reset_counters(gui_app_t *app) {
 }
 
 int gui_mwadc_start(gui_app_t *app, int board) {
+    if (board < 0) { // card listed without the SDK runtime (gui_mwadc_sdk_missing)
+        gui_mwadc_show_sdk_missing();
+        return -1;
+    }
     if (!app || !gui_mwadc_available()) return -1;
     lock();
     if (ensure_open(app, board) < 0) {

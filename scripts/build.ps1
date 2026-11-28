@@ -70,8 +70,8 @@ if ($SdkDll -and (Test-Path $SdkDll)) {
     Copy-Item $SdkDll $dist -Force
     Write-Host "staged SDK DLL: $SdkDll"
 } else {
-    Write-Warning ("LibMWCapture.dll not found. Install the Magewell Capture SDK runtime (MWCaptureRT.exe), " +
-        "pass -SdkDll, or run mwadc with --dll <path>. mwadc also falls back to the debug LibMWCaptured.dll.")
+    Write-Warning ("LibMWCapture.dll not found. Download and install MWCaptureRT.exe from https://github.com/jonasCz/mwadc/releases, " +
+        "pass -SdkDll, or run mwadc with --dll <path>.")
 }
 
 Write-Host ""
