@@ -27,7 +27,7 @@ Tested on:
 Might work, not tested:
 * [Magewell Pro Capture AIO](https://www.magewell.com/products/pro-capture-aio) (Part no. 11020)
 * [Magewell Pro Capture  DVI](https://www.magewell.com/products/pro-capture-dvi) (Part no. 11030)
-* [Magewell Pro Capture  DVI](https://www.magewell.com/products/pro-capture-dual-dvi) (Part no. 11070) (This one doesn't have audio line-in)
+* [Magewell Pro Capture Dual DVI](https://www.magewell.com/products/pro-capture-dual-dvi) (Part no. 11070): each channel shows up as a card of its own ("… Ch 1" is the second); no audio line-in
 
 Theoretically possible, maybe, but definitely won't work yet:
 * USB capture devices with analog in from Magewell: the driver of the newer ones works quite similarly to the PCIE ones
@@ -58,7 +58,7 @@ Finally: now we are close getting a "video" signal consisting of raw ADC data, b
 
 Now we have raw ADC samples, packed into video frames for us. The card has 256MB of onboard RAM, used as buffer, and we configure it to maximize the use of it (at 40MSPS, this results in needing about 15 transfers per second). The driver uses DMA, so is much more reliable than USB devices since there's only 15 transfers per second needed, and they go straight to system RAM.
 
-Finally, on close / capture stop, we need to put everything back: EDID ram, custom timing, restore the original input... This does mean that if mwadc crashes, the card is left in a state that will output garbage if used with the standard driver. Reopen and then close mwadc or reboot to reset it.
+Finally, on close / capture stop, we need to put everything back: EDID ram, custom timing, restore the original input... This does mean that if mwadc crashes, the card is left in a state that will output garbage if used with the standard driver. Run `mwadc-utils reset`, reopen and then close mwadc, or reboot to reset it.
 
 # How to use:
 
@@ -68,7 +68,8 @@ Finally, on close / capture stop, we need to put everything back: EDID ram, cust
     * for command line use, download `mwadc` from the same releases page.
     * or [MISRC-GIU](https://github.com/harrypm/MISRC-GUI/) might soon also include support, for GUI use & additional features. Limited to 2ch + audio, use mwadc CLI if you need all 3.
 
-* `./mwadc.exe -h` to see help, the same info is also exposed in misrc-gui.
+* `./mwadc.exe -h` to see help, the same info is also exposed in misrc-gui. `mwadc.exe` only captures; `mwadc-utils.exe` lists the cards and has the debugging and reset commands.
+* Example: `mwadc --sample-rate 40 --in1 composite --in1-file vhs.u8 --a1-file audio.wav --a2-file audio.wav --stop-after 03:00:00`
 
 Development: written using AI tools, but throroughly tested by me. The above readme is written by me, too. Further text below was written by an LLM, primarily for LLMs.
 
@@ -78,8 +79,8 @@ Rust workspace (Windows), GPL-3.0-or-later (`COPYING`):
 
 | Crate | Output |
 |---|---|
-| `core/` (`mwadc-core`) | library: recipe, `CaptureConfig`, `Device` (open/arm/restore), threaded `Stream`, calibration |
-| `cli/` (`mwadc`) | `mwadc.exe` |
+| `core/` (`mwadc-core`) | library: recipe, `CaptureConfig`, `Device` (open/arm/restore), threaded `Stream` |
+| `cli/` (`mwadc`) | `mwadc.exe` (capture to files) and `mwadc-utils.exe` (list, probe, status, registers, reset) |
 | `ffi/` (`mwadc-ffi`) | `mwadc_ffi.dll` + `ffi/include/mwadc.h` (C API, used by MISRC-GUI); `ffi/tests/c_smoke.c` hardware smoke test |
 
 `docs/` is the hardware and tool documentation (below), `tools/` has the WAV/label exporter, the interactive capture
@@ -90,17 +91,16 @@ viewer and the reverse-engineering scripts.
 Needs Rust with the MSVC toolchain (<https://rustup.rs>).
 
 ```
-scripts\build.cmd                         # Windows: builds the CLI, dist\mwadc.exe, stages LibMWCapture.dll
-dist\mwadc.exe list
-dist\mwadc.exe -b 0 probe                 # read-only survey
-dist\mwadc.exe -b 0 calibrate             # silent inputs: store per-input centres/gains
-dist\mwadc.exe -b 0 capture --seconds 10  # capture, then restore the card (-o key=value: mwadc options)
-dist\mwadc.exe export <session>           # per-channel .s16 (any OS)
+scripts\build.cmd                         # Windows: dist\mwadc.exe and dist\mwadc-utils.exe (nothing else)
+dist\mwadc-utils.exe list
+dist\mwadc-utils.exe --device 0 probe     # read-only survey
+dist\mwadc.exe --device 0 --in1 component-y --in1-file y.s16 --stop-after 00:00:10
 scripts/check.sh                          # macOS/Linux: Windows type-check + unit tests
 ```
 
-At run time the Magewell driver and the Capture SDK runtime (`LibMWCapture.dll`) are needed; nothing from the SDK is
-needed to build.
+At run time the Magewell driver and the Capture SDK runtime (`LibMWCapture.dll`, found next to the tools or in
+System32, where `MWCaptureRT.exe` installs it) are needed; nothing from the SDK is needed to build. The tools are built
+to `dist\` only: MISRC-GUI's build makes `mwadc_ffi.dll`, never the tools.
 
 ### MISRC-GUI
 
@@ -114,7 +114,7 @@ this one:
 powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
 ```
 
-builds `dist\mwadc.exe`, copies this working tree (committed or not) into `..\MISRC-GUI` (adding an
+builds `dist\mwadc.exe` and `dist\mwadc-utils.exe`, copies this working tree (committed or not) into `..\MISRC-GUI` (adding an
 `AGENTS.md`/`CLAUDE.md` to `third_party/mwadc` that points back here), and builds the GUI with `mwadc_ffi.dll` (MSYS2
 UCRT64 meson, `-Dmwadc=enabled`; meson runs `scripts/meson-cargo.py`, which builds only the C API crate). Nothing is
 committed in MISRC-GUI. If a file there was changed since the last copy (an upstream merge, a maintainer's edit), the

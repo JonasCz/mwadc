@@ -181,8 +181,7 @@ swing (≈ 780 steps):
 - **ADC1/ADC2** get a mid-level clamp that keeps pushing on the signal, with per-line wander and glitch bursts (doc 13
   §3).
 
-So clamp-off is the default for RF until the clamp-on behaviour is understood. `clamp=auto` turns the clamp on only for
-a single ADC0 channel, where the extra swing may be worth it. The GUI's help text says so.
+So the clamp is off for RF capture; the option to turn it on was removed from mwadc and the C API.
 
 ### Analog alternatives to the clamp (checked 2026-11-28)
 
@@ -277,7 +276,9 @@ How to read it:
   far above all of these figures, so measuring the card's own ENOB needs a cleaner source or an open input.
 - **These are estimates, not measurements.** A measured SINAD with a clean RF tone is still open (§7).
 
-## 6. What calibration does with this
+## 6. What calibration did with this
+
+(The calibration command was removed after 0.2: levels are set by hand, doc 12 §6. This section is kept for the math.)
 
 With nothing playing, `mwadc calibrate` (or the GUI's Calibrate button) measures each active ADC at the default
 levels, fits the settling curve and converts the resting output code to its ADC level `x_rest`. It then chooses

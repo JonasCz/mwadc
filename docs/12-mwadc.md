@@ -1,12 +1,12 @@
 # 12 — `mwadc`: the capture tool
 
 mwadc (<https://github.com/JonasCz/mwadc>, mirrored into MISRC-GUI as `third_party/mwadc/`) is a Rust workspace that captures raw ADC samples with the stock Magewell driver on Windows, using the
-sequence of doc 11 §3. Analog behaviour and the choice of clamp mode are in doc 13. GPL-3.0-or-later.
+sequence of doc 11 §3. Analog behaviour is in doc 13 (the analog clamp is always off for capture, doc 14 §5a). GPL-3.0-or-later.
 
 | Crate | Output | Contents |
 |---|---|---|
-| `core` (`mwadc-core`) | library | register recipe, clock plans, map alias, `CaptureConfig` (text key/value options), `Device` (open / arm / live front-end changes / restore), threaded `Stream`, calibration and its store |
-| `cli` (`mwadc`) | `mwadc.exe` | the command line below; writes session directories |
+| `core` (`mwadc-core`) | library | register recipe, clock plans, map alias, `CaptureConfig` (text key/value options), `Device` (open / arm / live front-end changes / restore), threaded `Stream` |
+| `cli` (`mwadc`) | `mwadc.exe`, `mwadc-utils.exe` | capture to files (§2) and the card utilities (§2.3) |
 | `ffi` (`mwadc-ffi`) | `mwadc_ffi.dll` + `ffi/include/mwadc.h` | C API over `core`, used by MISRC-GUI (§7) |
 
 Only the Windows driver path exists (`core/src/win`). Magewell's Linux driver has the same core and private ioctls
@@ -16,80 +16,142 @@ Only the Windows driver path exists (`core/src/win`). Magewell's Linux driver ha
 
 1. Rust with the MSVC toolchain (<https://rustup.rs>; needs the VS "Desktop development with C++" build tools).
 2. Magewell Pro Capture driver and the Capture SDK **runtime** (`MWCaptureRT.exe`, in the SDK installer's `Runtime`
-   folder), which puts the release `LibMWCapture.dll` in System32. Nothing from the SDK is needed at build time.
-3. `scripts\build.cmd` builds `dist\mwadc.exe` and copies the DLL next to it if found (or `cargo build --release`).
-   `scripts\build-all.ps1` also mirrors this repository into a MISRC-GUI checkout next to it
-   (`third_party/mwadc`) and builds the GUI, whose meson build compiles only `mwadc_ffi.dll` (README, "MISRC-GUI").
+   folder), which puts the release `LibMWCapture.dll` in System32. The tools look for it next to themselves, then in
+   System32, then on the DLL search path. Nothing from the SDK is needed at build time.
+3. `scripts\build.cmd` builds `dist\mwadc.exe` and `dist\mwadc-utils.exe`, the only place the tools are built to
+   (earlier build output in `dist\` is removed first). `scripts\build-all.ps1` also mirrors this repository into a
+   MISRC-GUI checkout next to it (`third_party/mwadc`) and builds the GUI, whose meson build compiles only
+   `mwadc_ffi.dll` (README, "MISRC-GUI").
 
-On macOS/Linux, `scripts/check.sh` type-checks the Windows build and runs the unit tests; `mwadc export` runs on
-any OS.
+On macOS/Linux, `scripts/check.sh` type-checks the Windows build and runs the unit tests.
 
-Supported cards: Pro Capture HDMI (tested), DVI and AIO (untested; doc 15). `mwadc list` shows each card's product
-and the hardware revision the driver assumes.
+Supported cards: Pro Capture HDMI (tested), DVI, Dual DVI and AIO (untested; doc 15). `mwadc-utils list` shows each
+card's device number (its rotary switch), product and the hardware revision the driver assumes. With more than one
+card, both tools need `--device N`. A Dual DVI is one device with two channels (own FPGA and ADV7842 each):
+`--card-channel 0|1` picks one (refused on other cards). No admin rights are needed, and no environment variables
+are read.
 
-With more than one Magewell card, every hardware command needs `-b N` (the card's rotary-switch number, as `mwadc list`
-shows it). No admin rights are needed.
+## 2. `mwadc`: capture to files
 
-## 2. Commands
-
-```
-mwadc list                                   cards and channels
-mwadc -b 0 probe                             read-only survey: SDK state, ADV7842 map addresses and key registers,
-                                             map dumps, BAR0 basics
-mwadc -b 0 status [--watch 0.5]              signal state, CP map address, clamp bit, capture control word
-mwadc -b 0 capture [options]                 capture raw samples, then restore the card
-mwadc -b 0 calibrate [options]               measure the resting levels with silent inputs, store centres/gains (§6)
-mwadc options                                list the -o key=value capture options
-mwadc -b 0 reset                             restore the card after an interrupted capture
-mwadc export <session> [--kind s16|u16]      one continuous sample file per ADC (any OS)
-mwadc -b 0 i2c read|write|dump …             ADV7842 register access (i2c read cp 0xbf 4, i2c write io 0x30 0x88)
-mwadc -b 0 bar0 <offset> [count]             read FPGA registers (known-safe offsets only)
-```
-
-`capture` options:
+`mwadc` only captures: it sets the card up, records each input to a file of its own (and the line-in to audio files),
+and puts the card back when it stops (`--stop-after`, Ctrl-C, or an error). `mwadc --help` is the reference.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--rate` | 40M | sample rate; the widest line ≤ 2048 that hits it exactly is chosen (doc 11 §4) |
-| `--seconds` / `--frames` | 1 s | capture length |
-| `--format` | rgb10 | rgb10: ADC0/1/2, 3 × 10 bit (up to ~100 MSPS); y16: ADC0 only (up to 160 MSPS) |
-| `--clamp` | off | ADV7842 analog clamp (doc 13): off = clean on all channels; on = only ADC0 usable, more swing |
-| `--adc0/1/2` | comp-y / comp-pr / comp-pb (DVI card: vga-g / vga-r / vga-b) | input per ADC: comp-y, comp-pr, comp-pb, yc-y, yc-c, cvbs, vga-g, vga-r, vga-b, ainN, off. Each ADC reaches only some jacks (doc 13 §2), and each card has only some jacks (doc 15; a pin the card does not wire gets a warning); S-video + composite: `--adc0 yc-y --adc1 cvbs --adc2 yc-c` |
-| `--audio` | off | also record the card's line-in (audio.wav, audio.csv) |
-| `--audio-clock` | rf | `rf`: audio.wav is locked to the RF sample clock (48000 samples per 40 M RF samples at 40 MSPS, sample 0 = RF sample 0; §9). `card`: the card's own audio clock, as captured |
-| `--audio-native` | off | with `--audio-clock rf`, also write the unlocked audio as `audio_native.wav` |
-| `--no-raw` | off | stream without writing `frames.raw` (frames.csv and audio still written): long timing runs |
-| `--width`, `--lines` | auto, 2048 | override the geometry (2048 lines = largest frame, fewest wake-ups). Smaller frames, e.g. the driver's 720 × 480 default, work too but only add overhead |
-| `--set map:reg=val[/mask]` | | extra ADV7842 writes after the recipe (CP writes reach the real CP) |
-| `--settle` | 0 | seconds to wait after arming before recording (clamp-off inputs settle with τ ≈ 28 s) |
-| `--pool` | 6 | frame buffers between the card and the file writer |
-| `-o key=value` | | any capture option (repeatable; `mwadc options` lists them), e.g. `-o aa=on -o aa_bw=16`, `-o range=wide`, `-o gain0=1.5`, `-o centre0=300`, `-o calibration=off` |
+| `--device`, `--card-channel` | | the card (§1) |
+| `--sample-rate` | 40 | MSPS: 20, 40, 50, 64, 80, 100, 120, 140 or 160 (MISRC-GUI's list without its non-integer 28.636 and 35.795). One input on ADC0: Y16 at every rate (2 bytes per sample: the card is read in about half the frame period, so it recovers from a stall far sooner, doc 11 §4). Otherwise RG10, 1–3 inputs, up to 100 MSPS, or RGB24 with `--bit-depth 8` up to 120 MSPS. Above that only one input, on ADC0. The start-up line gives the share of the card's PCIe link the stream needs (doc 11 §4) |
+| `--bit-depth` | 10 | 10, or 8 for two or three inputs (or one not on ADC0): RGB24, 3 bytes per sample instead of 4, the top 8 bits of each 10-bit code (plain truncation, doc 11 §5). Allows 120 MSPS and gives headroom at 80–100 MSPS (RG10 78 % / 97 % of the link, RGB24 58 % / 73 %). Files keep the 10-bit scale (codes in steps of 4). Refused for one input on ADC0: Y16 is read as fast as 8 bits would be |
+| `--low-pass` | 0 | anti-alias filter corner in MHz on every ADC: 0 = off, or a hardware step 10 12 14 16 27 32 36 41 59 69 80 91 95 109 126 145 (doc 14 §4) |
+| `--analog-gain` | 31 | AFE 0x0C[4:0], shared: 31 = normal input range, 0 ≈ 1.9× wider (doc 14 §3) |
+| `--input-offset` | 120 | AFE 0x11[1:0], shared, in ADC codes: 120, 60, 0, −60 (doc 14) |
+| `--stop-after` | | `HH:MM:SS` captured (MarvinCapture's duration format), lost frames included; ends with the card frame that reaches it. Without it: until Ctrl-C |
+| `--settle` | 0 | seconds between setting the card up and recording (inputs drift with τ ≈ 28 s after a change) |
+| `--audio-clock` | rf | `rf`: audio locked to the RF sample clock (§9); `card`: the card's own clock |
+| `--overwrite` | | replace existing output files (otherwise refused) |
+| `--in1` … `--in3` | | input: `component-y`, `component-pr`, `component-pb`, `svideo-y`, `svideo-c`, `composite` (HDMI, AIO), `vga-r`, `vga-g`, `vga-b` (DVI, Dual DVI, AIO) |
+| `--inN-adc` | automatic | `ADC0`–`ADC2` instead of the automatic choice |
+| `--inN-offset` | 0 | integer ADC codes, −511…512: the ADC level at the output centre is 512 − offset (as MISRC-GUI's offset) |
+| `--inN-digital-gain` | 1 | 0–4 around the centre; 1 = the ADC's own scale on every ADC (ADC0 tops out at 3.996) |
+| `--inN-file` | | output file; the extension picks the format (§2.1) |
+| `--a1-file`, `--a2-file` | | line-in left / right; the same path for both = one stereo file |
 
-Option keys (shared by the CLI, the C API and MISRC-GUI):
+**Routing.** Each input needs an ADC of its own that reaches its pin (doc 13 §2). mwadc tries the assignments in
+order and takes the first that works, so `--in1` gets ADC0 when it can (ADC0 has all 10 bits; ADC1/ADC2 deliver 9,
+doc 11 §5), then `--in2` the lowest ADC left, and so on; `--inN-adc` fixes one. An impossible set (Component Pb and
+S-video C both need ADC2) is refused with what each input reaches. Inputs the card has no jack for, and audio on the
+Dual DVI (no line-in), are refused once the card is open.
+
+**Status line** (stderr, redrawn twice a second): captured time (of `--stop-after`), bytes written to all files,
+frames lost at the card and at the drive (and audio blocks, if any), and free space and time left on the drive that
+fills first (its free space divided by the data rate of the files on it). Below 256 MB free, mwadc stops.
+
+**Losses** are reported as they happen, each saying where it came from:
+
+- `card: N frame(s) lost: the computer did not read the card in time`: the card's framestore overflowed (DMA side,
+  system load, PCIe).
+- `disk: N frame(s) lost for <file>: the drive did not keep up`: that file's writer queue (about 2 s, at most 1 GiB
+  for all files) was full. The sink never waits for a drive, so a slow drive does not cause card losses.
+- `audio: N block(s) lost`: the line-in was not read in time.
+
+Lost RF frames are written as the centre code (no signal) once the writer has room, so every file keeps its length
+and all inputs and the RF-locked audio stay in step.
+
+Exit codes (MarvinCapture's where they overlap): 0 ok, 1 usage error, 2 device or set-up error, 4 data was lost or
+the capture ended abnormally, 130 Ctrl-C (the files are finished first; a second Ctrl-C quits at once).
+
+### 2.1 File formats
+
+RF files hold 10-bit codes 0–1023 with 512 at the centre:
+
+| Extension | Format |
+|---|---|
+| `.s16` | signed 16-bit LE, `(code << 6) − 32768`: vhs-decode's default |
+| `.u16` | unsigned 16-bit LE, `code << 6` |
+| `.u8` | unsigned 8-bit, `min((code + 2) >> 2, 255)`: half the size, the two lowest bits rounded away (place the signal with the offset and digital gain first) |
+| `.lds` | 10-bit packed as the Domesday Duplicator writes it: 4 samples in 5 bytes, MSB first (`dddconv`'s packing) |
+
+Audio files are 24-bit PCM: `.wav` (with a JUNK chunk that becomes `ds64` when a file passes 4 GiB, i.e. RF64), any
+other extension raw little-endian s24 (interleaved L, R for stereo).
+
+### 2.2 Verified
+
+On a Pro Capture HDMI (revision A), to the system SSD: 40 MSPS with three inputs (`.u8`, `.s16`, `.lds`) and stereo
+RF-locked WAV (audio length = RF length); 100 MSPS with three `.s16` inputs (600 MB/s); 160 MSPS with one input.
+Nothing lost in any of them.
+
+### 2.3 `mwadc-utils`
+
+```
+mwadc-utils list                             cards: device number, product, revision, serial, firmware
+mwadc-utils --device 0 probe [--out DIR]     read-only survey: SDK state, ADV7842 map addresses and key registers,
+                                             map dumps to DIR (default .), BAR0 basics
+mwadc-utils --device 0 status [--watch 0.5]  signal state, CP map address, clamp bit, capture control word
+mwadc-utils --device 0 reset                 restore the card after an interrupted capture (input, scan, EDID from
+                                             the state file when it applies)
+mwadc-utils --device 0 i2c read|write|dump … ADV7842 register access (i2c read cp 0xbf 4, i2c write io 0x30 0x88)
+mwadc-utils --device 0 bar0 <offset> [count] read FPGA registers (known-safe offsets only)
+```
+
+### 2.4 Capture option keys
+
+The C API and MISRC-GUI set the capture as text keys; `mwadc` sets the same keys from its options:
 
 | Key | Meaning |
 |---|---|
-| `rate`, `width`, `lines`, `format`, `adc0`–`adc2`, `clamp` (auto/on/off), `audio` | as the flags above; `clamp=auto` = on when ADC0 is the only active ADC |
-| (rate limits) | `rgb10` (1–3 channels): up to 100 MSPS; `y16` (ADC0 only): up to 160 MSPS. Higher is refused (120 MSPS RG10 skips frames on PCIe Gen2 ×1, doc 11 §4). Verified gapless to disk: 100 MSPS RG10 at 386 MB/s, 160 MSPS Y16 at 313 MB/s |
-| `aa`, `aa0`–`aa2`, `aa_bw` | anti-alias filters (doc 14 §4): enable all / per ADC, corner in MHz (rounded up to a hardware step: 10, 12, 14, 16, 27, 32, 36, 41, 59 … 145) |
-| `range` | analog input range: `normal` (AFE 0x0C = 0x1F) or `wide` (0x00, ≈ 1.9×, more noise; doc 14 §3) |
-| `afe_gain` | the same register raw, 0–31 |
-| `input_offset` | analog input offset before the ADCs (undocumented AFE 0x11[1:0], doc 14), shared: `+120` (default: idle inputs near mid-scale), `+60`, `0` (the chip default), `-60` ADC codes |
-| `centre0`–`centre2` | per ADC, the ADC level (code 0–1023.75, 0.25 steps) placed at output code 512; the gain zooms around it (doc 14 §3a); `auto` = from calibration, else 512 |
-| `gain0`–`gain2` | CP gain per ADC, 0–3.996, applied to 12-bit data (doc 14 §2); `auto` = from calibration, else the default (1.0 ADC0, 0.5 ADC1/2) |
-| `calibration` | `auto` (apply the stored calibration for this card, inputs, clamp and range) or `off` |
+| `rate`, `width`, `lines`, `format`, `adc0`–`adc2`, `audio` | sample rate, geometry, `rgb10`/`rgb24`/`y16`, input per ADC (the input names above, `ainN` or `off`), line-in |
+| (rate limits) | `rgb10` (1–3 channels): up to 100 MSPS; `rgb24` (1–3 channels, 8 bits): up to 120 MSPS; `y16` (ADC0 only): up to 160 MSPS. Higher is refused (120 MSPS RG10 and 140 MSPS RGB24 skip frames on PCIe Gen2 ×1, doc 11 §4). `mwadc_link_load(format, rate)` (API 8) gives the share of the link a stream needs |
+| `aa`, `aa0`–`aa2`, `aa_bw` | anti-alias filters (doc 14 §4): enable all / per ADC, corner in MHz (rounded up to a hardware step) |
+| `range`, `afe_gain` | analog gain: `normal`/`wide`, or the register value 0–31 |
+| `input_offset` | analog input offset: `+120` (default), `+60`, `0`, `-60` ADC codes |
+| `centre0`–`centre2` | per ADC, the ADC level (code 0–1023.75, 0.25 steps) placed at output code 512 (doc 14 §3a) |
+| `gain0`–`gain2` | CP gain per ADC, 0–3.996, applied to 12-bit data (doc 14 §2); default 1.0 ADC0, 0.5 ADC1/2 |
 | `set` | an extra register write `map:reg=val[/mask]` |
 
-Ctrl-C stops a capture cleanly; the card is restored either way. If a run is killed hard, the next `capture` notices
-the moved maps and resets first, or run `mwadc reset`.
+### 2.5 Restore and streaming
 
-`capture` streams through `core`'s `Stream`. A DMA thread at raised priority waits for each framestore slot and reads
-it, by explicit slot index, into a pool of page-aligned buffers that are pinned once. A sink thread hands each frame to
-its consumer: the CLI writes it to `frames.raw` straight from the buffer, without a copy. The host CPU never copies or
-touches the samples on the way, so a consumer reads each frame once, front to back. If the consumer is slow, the pool
-runs dry and the card skips frames; they are counted in `gap_frames` (never lost silently).
+Ctrl-C stops a capture cleanly; the card is restored either way, including the 256 bytes of EDID RAM that stand in
+for the CP while armed (doc 11 §3). If a run is killed hard, the next capture (or MISRC-GUI arm) notices the moved
+maps and restores first, or run `mwadc-utils reset`. Both use the state file `arm` writes before touching the card,
+`%APPDATA%\mwadc\state-<serial>-ch<channel>.json`, holding the original input, input scan and EDID; a clean restore
+deletes it. It is only a hint: it is used only while the maps are still moved (the hardware decides) and only when it
+matches the card's serial and channel, the current boot and the EDID RAM; otherwise it is ignored (and deleted when
+the maps are at their defaults), and the current input is re-selected with a warning that the original input/EDID is
+unknown. `reset` on a card in normal mode re-selects the current input (clamp on, custom timings removed).
 
-## 3. What `capture` writes
+The capture streams through `core`'s `Stream`. A DMA thread at raised priority waits for each framestore slot and
+reads it, by explicit slot index, into a pool of page-aligned buffers that are pinned once (about 1.8 s of frames, at
+most 512 MB, as MISRC-GUI sizes it). A sink thread splits each frame into its inputs and encodes them, one linear
+pass per input, and hands the result to one writer thread per file. If the sink falls behind, the pool runs dry and
+the card skips frames; they are counted and reported (never lost silently).
+
+**Start-up.** When the stream starts the card has only just locked to the fake signal and its framestore still holds
+the previous capture's frames. The DMA thread reads and drops frames until the framestore has turned over once (8
+frames, about 0.4 s at 80 MSPS) with continuous, untorn frames and the reader caught up; only then is frame 0
+delivered (RF sample 0, and the start of the RF-locked audio). If that has not happened within 5 s it records anyway
+and reports the losses. Skipped frames are measured against the nominal frame period (samples per frame / rate), so
+a skip on the first frames is caught too, and `--stop-after` counts them: a lossy capture is as long as a clean one.
+
+## 3. What a capture writes to the card
 
 Recipe on the real CP (all volatile; undone by the restore and the input re-select):
 
@@ -108,30 +170,19 @@ Recipe on the real CP (all volatile; undone by the restore and the input re-sele
 | IO 0x05 bit 3 | 0 | real samples during blanking |
 | CP 0xBD bit 4 | 1 | DPP bypass |
 | AFE 0x05–0x07 | AA filters off (or as set) | full bandwidth |
-| CP 0x6C–0x70 | manual digital clamp with 0x6C[4] = 1; CLMP = centre (default 0x800 = ADC code 512), or calibrated (one block) | subtracted before the gain (doc 14 §3a) |
-| CP 0x73–0x76 | gain A 1.0, B/C 0.5, or calibrated (one block) | B/C on A's scale (doc 14 §1) |
+| CP 0x6C–0x70 | manual digital clamp with 0x6C[4] = 1; CLMP = centre (default 0x800 = ADC code 512), (one block) | subtracted before the gain (doc 14 §3a) |
+| CP 0x73–0x76 | gain A 1.0, B/C 0.5, or as set (one block) | B/C on A's scale (doc 14 §1) |
 | CP 0x77–0x7A | offsets A 512, B/C 768 (fixed, one block) | the centre lands on output code 512; at the default levels the output is the raw ADC code |
-| IO 0x30 bit 7 | clamp on/off | analog voltage clamp |
+| IO 0x30 bit 7 | 0 | analog voltage clamp off (on distorts low frequencies, doc 14 §5a) |
 
 Then the map alias, the fake STDI bytes and the custom timing (doc 11 §3). Restore: maps back, our custom timing removed,
 IO 0x30 bit 7 set (driver default 0x88), original input re-selected.
 
-## 4. Session output
+## 4. Output
 
-Each run writes `sessions/<time>_capture/`:
-
-- `log.txt` (console output), `recipe.json`
-- `frames.raw`: frames back to back, `capture.json` (format, geometry, stride, sample rate)
-- `frames.csv`: per frame slot, device timestamps (100 ns), `gap_frames` (skipped), `torn`, read time, host time
-  (`host_us`)
-- with `--audio`: `audio.wav` (stereo, 32-bit PCM holding the codec's 24 bits left-justified, 48 kHz; RF-locked
-  unless `--audio-clock card`), `audio_native.wav` with `--audio-native` (the card's samples), and `audio.csv` (per
-  192-sample block of the card: device timestamp on the same clock as `frames.csv`, host time on the same epoch as
-  `frames.csv`, `missed` blocks, and when locked: `locked_position` (locked samples written after this block),
-  `locked_frames`, `step_ppm` (clock correction), `error_samples` (locked count minus the RF target))
-
-`mwadc export <session>` writes `adc0.s16`, `adc1.s16`, `adc2.s16` (RG10 bits 10–19, 0–9, 20–29) (signed 16-bit, `(code << 6) − 32768`), the format
-vhs-decode reads, and prints the exact rate for `-f`.
+`mwadc` writes only the files it is given (§2.1): no session directory, log, CSV or JSON. Earlier versions wrote
+`sessions/<time>_capture/` (`frames.raw`, `frames.csv`, `capture.json`, `audio.wav`, `audio.csv`) and had an `export`
+command; the scripts in `tools/` still read that layout.
 
 ## 5. Analysis helpers (`tools/`)
 
@@ -140,63 +191,36 @@ vhs-decode reads, and prints the exact rate for `-f`.
 - `tools/scope/scope_html.py out.html <dir/name>…`: interactive zoomable viewer (one self-contained HTML page) built
   from `raw2wav.py` output: full-rate window with residual view and markers, plus a whole-run DC strip.
 
-## 6. Calibration
+## 6. Levels
 
-```
-mwadc -b 0 calibrate [--seconds 40] [same input options as capture] [--no-save] [--store file]
-```
-
-**What it measures.** With nothing playing, it arms the card at the default levels and streams for `--seconds`. For
-each frame it records each active ADC's mean, AC rms, minimum and maximum, using every 8th line. It then fits
-`y = R + A·exp(−t/τ)` to the means:
-
-- **Long runs** (≥ 42 s, 1.5 × 28 s): τ is searched within 10–60 s.
-- **Shorter runs**: τ is fixed at 28 s. Shorter runs cannot separate τ from R; an unconstrained fit of a 20 s run
-  wandered to τ = 100 s and a wrong rest.
-
-**What it chooses.** The resting level R gives the ADC level of the rest, and from that the centre and gain (doc 14 §6):
-
-- **Clamp off:** the rest is the centre (mid-window), and the swing to the nearer ADC rail fills 95 % of half the window.
-- **Clamp on (ADC0):** the trough goes near code 0, and the swing to the top rail fills the window.
-
-**Where it is stored.** `%APPDATA%\mwadc\calibration.json` (`$MWADC_CALIBRATION` or `--store` overrides it), per card
-serial and per ADC, keyed by pin, clamp state and analog range (`afe_gain`), because each of these moves the resting
-level. `capture` (and the GUI) apply it automatically when the key matches (`calibration=auto`, the default); explicit
-`gainN` / `centreN` win. Stores from before the centre (version 1, CP offsets) are ignored.
+Levels are set by hand: `--inN-offset` and `--inN-digital-gain` (or the GUI's sliders; keys `centreN`, `gainN`), with the defaults reproducing the raw
+ADC code. The calibration command of 0.2 (measure the resting level with silent inputs, store centres and gains per
+card) was removed: the GUI never used it, and the levels it chose are easy to set by hand (doc 14 §6 has the math and
+the measurements behind it).
 
 **Settling.** With the clamp off, inputs settle with τ ≈ 28 s after every arm, and the CLI restores the card after
 each run. A CLI capture right after arming therefore starts off-centre and drifts into place; use `--settle 60`. The
 GUI keeps the card armed between captures, so it stays settled.
 
-Measured (board 0, Focusrite idle on Y/Pb; levels from before the centre, as gain and CP offset):
-
-| ADC | Rest (default levels) | ADC level | τ | Gain | Offset |
-|---|---|---|---|---|---|
-| ADC0 (Y) | ≈ 322 | −77 | 28–32 s | 1.50 | 0x272 |
-| ADC2 (Pb) | ≈ 297 | −102 | | 0.81 | 0x353 |
-
-A 1 kHz tone recorded afterwards came out 1.50× and 1.62× larger, as predicted. The "silent" noise on Y/Pb is
-≈ 10.6 codes rms: the Focusrite's idle floor, against 0.9 on the open Pr input.
-
 ## 7. C API (`mwadc_ffi.dll`) and MISRC-GUI
 
 **C API.** `ffi/include/mwadc.h` documents it. In outline:
 
-- `mwadc_list` → `mwadc_open(board)` → `mwadc_config_set(key, value)` (the keys above) → `mwadc_arm` → `mwadc_start(callback)`
+- `mwadc_list` → `mwadc_open(board, channel)` (channel 1 = a Dual DVI's second; API 6) → `mwadc_config_set(key, value)` (the keys above) → `mwadc_arm` → `mwadc_start(callback)`
   → `mwadc_stop` → `mwadc_close`.
-- The frame callback runs on the sink thread and gets one whole frame (RG10 words, or Y16) plus each ADC field's bit
+- The frame callback runs on the sink thread and gets one whole frame (RG10 words, RGB24 bytes, or Y16) plus each ADC field's bit
   position.
 - **Re-arming:**
   - With the same clock, geometry and inputs, `mwadc_arm` only changes the front end (clamp, anti-alias, range, gains,
     centres), and this works while streaming.
   - Anything else must wait until the stream is stopped, and it re-locks the card.
-- `mwadc_calibrate` runs the calibration above, with a progress callback.
 - **Line-in audio** (API 3, flags API 4): `mwadc_audio_start(dev, flags, callback, user, &info)` /
   `mwadc_audio_stop(dev)`. The callback runs on its own thread with blocks of interleaved L/R samples (int32, the
   codec's 24 bits left-justified: `>> 8` gives the sample), the device timestamp (same clock as the frame
   timestamps) and the number of blocks lost before it (found from the timestamps; the SDK's frame number is a ring
   index mod 32). `info` reports the rate (48000), bit depth (24) and source. Audio runs whether or not the card is
-  armed or streaming, and through re-arms; `mwadc_close` stops it.
+  armed or streaming, and through re-arms; `mwadc_close` stops it. It fails on a card without a line-in (the Dual
+  DVI: `mwadc_device_info.line_in` = 0).
   - `flags = 0`: the card's 192-sample blocks on the card's clock.
   - `flags = MWADC_AUDIO_LOCK_RF`: resampled onto the RF clock of the device's frame stream (§9): `position` = index
     of the first sample since RF sample 0 (RF sample = position × `rf_rate_hz` / 48000), `segment` flags the first
@@ -226,8 +250,9 @@ found, and the device is simply not listed without the DLL or a card.
   exits.
 - **Toolbar:** the toolbar's MISRC/HSDAOH mode button reads "Mode: Magewell" and is greyed out. That toggle is the
   hsdaoh channel swap and backend choice, which do not apply here.
-- **Automation:** every row has a `mwadc_*` settings key (`--config`), and `--mwadc-calibrate <s>` runs the
-  calibration.
+- **Automation:** every row has a `mwadc_*` settings key (`--config`).
+- **Dual DVI:** each channel is listed as a card of its own ("Pro Capture Dual DVI Ch 1 (board N)" for the second),
+  with its own settings (device serial suffixed `_CH1`). It has no line-in: the audio path stays silent.
 
 Settings → **Magewell ADC** (each row shows a one-line description under its name):
 
@@ -235,19 +260,19 @@ Settings → **Magewell ADC** (each row shows a one-line description under its n
 |---|---|---|---|---|
 | Inputs | Channel A | CVBS (ADC0, ADC1), Component Y (ADC0, ADC1, ADC2), Component Pb (ADC2), Component Pr (ADC1, ADC2), S-video Y (ADC0), S-video C (ADC2), by jack then ADC | Jack and ADC for channel A. ADC0 is the 10-bit channel; ADC1/ADC2 carry 9 bits (doc 14 §1). | `mwadc_input_a` |
 | | Channel B | as A, on another ADC, or Off | Second channel (3-channel capture: mwadc CLI). Off with A on ADC0 allows rates above 100 MSPS. | `mwadc_input_b` |
-| | Sample rate | 20, 28.6, 35.8, 40, 50, 64, 80, 100 MSPS; 120, 140, 160 (one channel) | Two channels: up to 100 MSPS (RG10, PCIe limit, doc 11 §4). One channel on ADC0: up to 160 MSPS (Y16). | `mwadc_rate_hz` |
+| | Sample rate | 20, 28.6, 35.8, 40, 50, 64, 80, 100 MSPS at 10 bits; 80, 100, 120 MSPS at 8 bits (two channels); 120, 140, 160 (one channel) | Each entry reads `<rate> <bits> <nn>% B/W`, the share of the card's PCIe link it needs for the current inputs (`mwadc_link_load`). Two channels: up to 100 MSPS at 10 bits (RG10), 120 MSPS at 8 bits (RGB24), doc 11 §4; the 8-bit entries are hidden with one channel on ADC0, which is Y16 at every rate, up to 160 MSPS. The help text warns that values close to saturating the link may be less reliable. | `mwadc_rate_hz`, `mwadc_bits` (10/8) |
 | Analog front end | Low-pass | Off, 10, 16, 27, 41, 59, 91, 145 MHz | The ADCs' analog low-pass, shared by all ADCs. | `mwadc_aa_mhz` |
 | | Input offset | +120, +60, 0, −60 | Analog DC shift before the ADCs (AFE 0x11[1:0]), shared; +120 (default) puts an idle input near mid-scale. | `mwadc_input_offset` |
 | Levels | Analog gain | 0–31 | AFE 0x0C, shared: 31 = most sensitive (default), 0 ≈ 1.9× input range with more noise (doc 14 §3). | `mwadc_afe_gain` |
 | | Offset (per channel) | −511.75 … +512 ADC codes | Added to the ADC code before the digital gain (sent as `centreN` = 512 − offset): removes a DC offset, or centres the signal before zooming in with the gain. 0 (default) at the minimum gain outputs the raw ADC code. | `mwadc_offset0..2` (quarter codes) |
 | | Digital gain (per channel) | 1.0–3.996 (ADC0), 0.5–3.996 (ADC1/2) | CP gain on the 12-bit data: real extra resolution up to ≈ 4×. | `mwadc_gain0..2` (256 = 1.0) |
 
-The clamp is always off and stored calibrations are not used: levels are set by hand and apply live while capturing.
+The clamp is always off; levels are set by hand and apply live while capturing.
 
 Verified on the card (`--select-device "board N" … --auto-record 3`), all with 0 drops:
 
-- Calibrate 40 s, then record at 40 MSPS on both channels: the test tones landed on the right channels at the
-  predicted level.
+- Record at 40 MSPS on both channels (with levels from a 40 s calibration, since removed): the test tones landed on
+  the right channels at the predicted level.
 - 100 MSPS on two channels: 297 M samples per channel in 3 s.
 - 160 MSPS on one channel: 475 M samples in 3 s.
 - The Video, Spectro and Vector panel views run on the Magewell source.

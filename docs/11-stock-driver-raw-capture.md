@@ -1,7 +1,7 @@
 # 11 — Raw ADC capture through the stock Magewell driver and firmware
 
 How raw ADV7842 samples are captured with Magewell's own signed driver and bitstream, no patch and no external signal.
-`mwadc capture` (doc 12) implements exactly this sequence; the analog side (clamp, usable swing) is doc 13.
+`mwadc` (doc 12) implements exactly this sequence; the analog side (clamp, usable swing) is doc 13.
 
 Sources: Ghidra decompilation of `ProCaptureLib_64.lib` (Linux driver 1.3.4458) and `MWProCapture.sys` (Windows
 1.3.0.4323), SDK 3.3.1 headers, ADI UG-214/UG-206. Verified on two Pro Capture HDMI cards (product 0x104 rev A, firmware
@@ -87,10 +87,30 @@ reads.
    `MWSetCustomVideoTimings` (the single-timing call stores nothing and fails without a signal), blank the fake signal
    (B1 = 0) until the driver drops it, and rewrite it. The driver re-detects and locks with the full window.
 6. Check the reported window (width × lines at (0,0)), capture by slot index.
-7. Afterwards: maps back (EDID first), our custom timing removed, analog clamp on, the original input re-selected (the
-   lib re-initialises the ADV7842).
+7. Afterwards: maps back (EDID first), the original 256 EDID bytes written back to the EDID RAM at 0x6C (and read
+   back), our custom timing removed, analog clamp on, the original input and input scan re-selected (the lib
+   re-initialises the ADV7842).
 
-The lib's own CP writes after step 3 land in EDID RAM, away from the fake bytes, so the real CP keeps our clock.
+The lib's own CP writes after step 3 land in EDID RAM, away from the fake bytes, so the real CP keeps our clock. The
+EDID RAM is what the HDMI port serves to a source over DDC, so these writes corrupt it: the bytes touched are
+0x8F–0x91, 0xAB, 0xAC, 0xC3, 0xC8 (the driver) and 0xB1, 0xB3–0xB5, 0xB8, 0xB9 (our fake STDI), all in the CEA
+extension block. Re-selecting the input does **not** rewrite the EDID: measured 2026-11-29 on a card with earlier
+captures, the EDID before and after a capture by a build without the EDID restore was identical and already carried
+capture values in the touched bytes (e.g. 0xC3 = 0x39, the lib's graphics coast value; the extension block checksum
+is wrong). Presumably only the driver's start-up (reboot) reloads a clean EDID into RAM that an older mwadc has
+touched; mwadc saves and restores whatever it finds at arm time.
+
+**Crash recovery.** Before step 1, `arm` saves the original input, input scan and EDID RAM to a state file,
+`%APPDATA%\mwadc\state-<serial>-ch<channel>.json` (written via a temp
+file and a rename); a clean restore deletes it. After a crash or kill, the next `arm` or `mwadc-utils reset` decides from
+the hardware alone whether the card is still in capture mode (IO 0xFD/0xFA not at their defaults):
+
+- maps at their defaults: any state file is stale (e.g. after a reboot or power loss) and is deleted, nothing else;
+- maps moved and the file is for this serial and channel, from this boot (boot time = now − uptime, ±30 s), and the
+  EDID RAM (still at 0x44) equals the saved EDID outside the touched bytes: restore with the saved input, scan and
+  EDID;
+- maps moved otherwise (no file, another boot, another card, EDID differs): the old behaviour, the current input
+  (the carrier) re-selected and the EDID left as it is, with a warning "original input/EDID unknown".
 
 **Not possible this way:** HDMI (its detection reads the IO map, which cannot move) and CVBS/Y-C (detection reads the
 SDP map and then uses a fixed 720 × 480/576 timing; the CP path is not selected).
@@ -114,6 +134,73 @@ spacing ratio 1.00):
 | RG10 (3 ch) | 120 MSPS | ~409 | frames skipped and torn: PCIe limit |
 | Y16 (ADC0) | 100 / 140 / 160 MSPS | 198 / 279 / 319 | no frames skipped |
 
+Read time per frame (2026-11-30, 1936–2048 × 2048 frames, pinned buffers): the card delivers at most **~411 MB/s**
+and at most **~186 M samples/s**, whichever binds first. So 1- and 2-byte formats are pixel-rate bound and 8-bit
+luma (`GREY`) reads exactly as fast as Y16; only 3- and 4-byte formats are byte bound. Share of the frame period
+spent reading:
+
+| Format | Rate | Read / period | Result (15–60 s) |
+|---|---|---|---|
+| RG10 (3 ch) | 80 MSPS | 78 % | clean |
+| RG10 (3 ch) | 100 MSPS | 97 % | clean (60 s, other load on the PC) |
+| RG10 (3 ch) | 120 MSPS | 117 % | 8 frames lost + a run of torn frames about every 1.8 s |
+| RGB24 (3 ch, 8 bit) | 120 MSPS | 88 % | clean |
+| Y16 / GREY (ADC0) | 160 MSPS | 86 % / 86 % | clean |
+
+Stall tolerance: the framestore's 8 slots absorb a reader stall of up to ~7 frame periods, but the reader only
+catches up by (period − read time) per frame. Injected stalls in the DMA loop (20 s each):
+
+| Rate, format | Catch-up per frame | Stall, every | Result |
+|---|---|---|---|
+| 100 MSPS RG10 | 1.1 ms | 100 ms / 100 frames (4 s) | clean, up to 3 behind |
+| 100 MSPS RG10 | 1.1 ms | 200 ms / 100 frames | 8 frames lost per second stall: 190 frames to recover, so stalls stack |
+| 100 MSPS RG10 | 1.1 ms | 300 ms / 100 frames | 8 frames lost per stall (> 7 periods) |
+| 80 MSPS RG10 | 11 ms | 300 ms / 50 frames | clean, up to 6 behind (recovers in ~28 frames) |
+| 120 MSPS RGB24 | 4.3 ms | 200 ms / 100 frames | clean, up to 6 behind |
+
+At 100 MSPS RG10 one hiccup of ≤ ~250 ms is survivable, but the reader then needs ~10 s to recover, and a second
+hiccup in that time loses 8 frames. A single 8-frame loss with a run of torn frames is the signature of a reader
+that fell a full framestore behind.
+
+The stall budget itself is fixed by the framestore, not by the format: 7 frame periods (8 slots, one being written)
+of at most 2048 × 2048 samples, i.e. ≈ 29 M samples: ≈ 0.73 s at 40 MSPS, 0.35 s at 80, 0.28 s at 100, 0.16 s at
+160. A 300 ms stall loses 8 frames at 100 MSPS in every format (Y16 at 54 %, RGB24 at 73 % alike) and none at 80
+MSPS. The format's headroom only sets how fast the reader recovers afterwards. One input on ADC0 in Y16 instead of
+RG10: 43 % instead of 78 % of the period at 80 MSPS, 54 % instead of 97 % at 100 MSPS.
+
+**Queued reads (tried 2026-11-30, not merged; working version in
+`docs/data/2026-11-30_queued-reads.patch`).** Several `MWCaptureVideoFrameToVirtualAddressEx` calls may be in flight
+at once: each returns within ~1 ms and the driver runs them back to back. What was learnt:
+
+- **Completion status.** `MWGetVideoCaptureStatus` returns each finished request once, in issue order, with the
+  `pvContext` passed to the capture call (`frame_completed` = 1); the record is consumed by reading it. While a request
+  is still running, every call returns that request's live status (`frame_completed` = 0, its context) without
+  consuming anything (10 000 such reads in 120 ms). Context 0 = nothing in flight. One event can stand for several
+  completions.
+- **Only complete slots can be queued**, and a request reads whatever the slot holds when its transfer starts. The
+  queue removes the gaps between transfers; it adds no buffering and cannot ask for frames not yet written.
+- **Pitfalls, all hit:** (1) the slot's frame info must not be read when the thread gets round to the completion: after
+  a stall the card has rewritten the slot by then, which looks like a torn frame with a wrong timestamp, and the frames
+  after it look out of order. The frame a request reads is the one in the slot when it was issued; it is torn only if
+  the card began rewriting the slot before the transfer could have ended (`MWGetDeviceTime` gives the card's clock, the
+  one the frame timestamps use). (2) Slot numbers wrap: a reader a whole framestore behind looks nearly caught up, so
+  the backlog has to come from the timestamps. (3) The oldest buffered slot is the next one the card overwrites:
+  request it only if its transfer, behind the ones in flight, ends before the card gets there; otherwise skip it (a
+  clean loss instead of a torn or out-of-order frame). (4) Transfer times measured from completions the thread saw late
+  are meaningless and must not feed the estimate.
+- **Result** (20 s, stalls injected in the DMA thread, final version against the one-request loop):
+
+| Rate, format | Stall, every | Queued | One request at a time |
+|---|---|---|---|
+| 80 MSPS Y16 | 300 ms / 20 frames | clean | clean |
+| 80 MSPS RG10 | 300 ms / 50 frames | clean | clean |
+| 100 MSPS RG10 | 200 ms / 100 frames | clean | 16 lost |
+| 100 MSPS RG10 | 300 ms / 100 frames | 10 lost | 32 lost |
+| 100 MSPS Y16 | 250 ms / 30 frames | clean | – |
+| 160 MSPS Y16 | 140 ms / 30 frames | 22 lost | – |
+
+  A real gain only near the PCIe limit (RG10 at 100 MSPS), for considerably more, and more delicate, code.
+
 Line rates of 19.5–91 kHz were used; the CP's HS range is assumed to be 10–110 kHz. 2048 lines is the most the fake
 STDI can report (11 bits), 2048 samples per line the most the lib accepts for a gapless window (cx = cxTotal ≤ 2048).
 A 2048 × 2048 RG10 frame is 16.8 MB; 8 slots fit easily in the 256 MB on-board memory.
@@ -124,6 +211,13 @@ A 2048 × 2048 RG10 frame is 16.8 MB; 8 slots fit easily in the 256 MB on-board 
   ADC2:ADC0:ADC1: ADC0 in bits 10–19, ADC1 in 0–9, ADC2 in 20–29 (mux sweep). ADC0 uses every code. ADC1/ADC2 arrive with 2× scale and their lowest bit always 0
   (with CP gain 0x100 or 0x080 alike), so they carry 9 bits; where the bit is lost is open (doc 09).
 - **Y16:** ADC0 only, 10 bits MSB-aligned in 16 (low 6 bits 0).
+- **8-bit formats** (2026-11-30, `core/examples/fmtprobe.rs`: the same framestore slot read in RG10/Y16 and in the
+  8-bit format, compared sample by sample, 14 M samples per channel at CP gain 3.9): `RGB ` (RGB24), `BGR ` (BGR24),
+  `RGBA`, `BGRA`, `GREY`, `Y800` and `Y8  ` are all accepted. Every 8-bit sample is exactly its own 10-bit code >> 2:
+  plain truncation, no rounding, no dither, no mixing between channels, no filtering along the line. ADC1/ADC2 are
+  truncated from their 9-bit values. Byte order: `RGB ` = ADC1, ADC0, ADC2; `BGR ` = ADC2, ADC0, ADC1. The luma
+  formats carry ADC0 when armed for Y16 (YUV601 input colour). `IYU2` returns garbage. mwadc uses RGB24 for two or
+  three inputs at 8 bits (`--bit-depth 8`, `format=rgb24`): up to 120 MSPS.
 - **CP offsets** (CP 0x77–0x7A) only take effect when all four bytes are written in one transfer. In graphics mode
   with CSC pass-through the output otherwise sits at black = code 0 and AC signals lose their negative half. A = 0x200,
   B = C = 0x300 put all channels near mid-scale (A adds as is; B/C are centred on 0x200 and move in 2-code steps).

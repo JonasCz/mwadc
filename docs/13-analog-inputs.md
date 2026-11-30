@@ -24,29 +24,30 @@ not verified:
 The ADV7842 has 12 analog input pins (Ain1–Ain12) and four ADCs. In the CP (component/graphics) path only ADC0, ADC1
 and ADC2 are digitised and sent to the FPGA, as the CP's channels A/B/C on its 36-bit bus, so up to three jacks can be
 captured at once. Each ADC has its own input switch, set in manual mode (AFE 0x02 bit 7): ADC0 = AFE 0x03[7:4],
-ADC1 = AFE 0x03[3:0], ADC2 = AFE 0x04[7:4], ADC3 = AFE 0x04[3:0]; the switch code is the Ain number. `mwadc capture
---adc0/--adc1/--adc2` set these switches (`off` powers the ADC down) and refuse a pin the ADC cannot reach.
+ADC1 = AFE 0x03[3:0], ADC2 = AFE 0x04[7:4], ADC3 = AFE 0x04[3:0]; the switch code is the Ain number. `mwadc` sets
+these switches from `--in1`…`--in3` (choosing the ADCs, doc 12 §2; unused ADCs are powered down) and refuses a pin no
+free ADC can reach.
 
 **Which ADC reaches which jack** (UG-214 Table 6; confirmed on the card for Ain4 and Ain6 by sweeping every code on
 each ADC). Jacks follow ADI's reference wiring (UG-214 Table 7), which the driver uses:
 
-| Jack | Pin | `--adcN` name | ADC0 | ADC1 | ADC2 |
+| Jack | Pin | `--inN` name | ADC0 | ADC1 | ADC2 |
 |---|---|---|---|---|---|
-| Component Y (green) | Ain4 | `comp-y` | ✓ | ✓ | ✓ |
-| Component Pr (red) | Ain5 | `comp-pr` | | ✓ | ✓ |
-| Component Pb (blue) | Ain6 | `comp-pb` | | | ✓ |
-| S-video Y | Ain10 | `yc-y` | ✓ | | |
-| Composite (CVBS) | Ain11 | `cvbs` | ✓ | ✓ | |
-| S-video C | Ain12 | `yc-c` | | | ✓ |
+| Component Y (green) | Ain4 | `component-y` | ✓ | ✓ | ✓ |
+| Component Pr (red) | Ain5 | `component-pr` | | ✓ | ✓ |
+| Component Pb (blue) | Ain6 | `component-pb` | | | ✓ |
+| S-video Y | Ain10 | `svideo-y` | ✓ | | |
+| Composite (CVBS) | Ain11 | `composite` | ✓ | ✓ | |
+| S-video C | Ain12 | `svideo-c` | | | ✓ |
 
 Other pins (Ain1–3, 7–9: VGA and SCART on other boards) are not on this card's breakout. The Pro Capture DVI and AIO
 have VGA on Ain1/2/3 (`vga-g` → ADC0, `vga-r` → ADC1, `vga-b` → ADC2; doc 15).
 
 | Capture | Options |
 |---|---|
-| Component Y + Pr + Pb (default) | `--adc0 comp-y --adc1 comp-pr --adc2 comp-pb` |
-| S-video Y + C, plus composite | `--adc0 yc-y --adc1 cvbs --adc2 yc-c` |
-| Composite only | `--adc0 cvbs --adc1 off --adc2 off` (or `--format y16` for ADC0 alone) |
+| Component Y + Pr + Pb | `--in1 component-y --in2 component-pr --in3 component-pb` (ADC0/1/2) |
+| S-video Y + C, plus composite | `--in1 svideo-y --in2 svideo-c --in3 composite` (ADC0/2/1) |
+| Composite only | `--in1 composite` (ADC0; above 100 MSPS as Y16) |
 
 **Output fields** (RG10 word, packed R:G:B = ADC2:ADC0:ADC1):
 
@@ -69,7 +70,7 @@ which does use it, outputs decoded video only.
 
 **Switch:** IO 0x30 bit 7. ADI documents it as `VOLTAGE_CLAMP_EN` only for the sibling ADV7604 (same register, same
 0x88 reset value; its ESDP mode for VCR signals turns it off); on the ADV7842 it is undocumented, and measurement
-confirms it works. It is one bit for all channels. `mwadc capture --clamp on|off`; the driver default is on.
+confirms it works. It is one bit for all channels. mwadc and MISRC-GUI always capture with it off (doc 14 §5a); the driver default is on.
 
 **Behaviour differs per channel** (graphics mode, `mwadc` recipe):
 

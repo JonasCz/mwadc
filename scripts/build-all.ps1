@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Build the mwadc CLI, copy mwadc into MISRC-GUI and build MISRC-GUI.
+  Build the mwadc tools, copy mwadc into MISRC-GUI and build MISRC-GUI.
 
 .DESCRIPTION
   1. scripts\build.ps1: dist\mwadc.exe (no MISRC-GUI dependency).
@@ -9,6 +9,7 @@
        misrc-gui\<path>  -> misrc_tools\misrc_gui\<path>   (the GUI's Magewell backend and settings panel)
        everything else   -> third_party\mwadc\<path>       (a mirror: files mwadc no longer has are deleted;
                                                             files MISRC-GUI's git ignores there are kept)
+       docs\             -> not copied (the documentation exists only in this repository)
      AGENTS.md and CLAUDE.md are written into third_party\mwadc so that people and coding agents working
      in MISRC-GUI make these changes here instead. Nothing is committed in MISRC-GUI.
 
@@ -19,7 +20,8 @@
      those changes into this repository (once both sides match, the file is in sync again), or pass
      -Force to overwrite them.
   3. Build MISRC-GUI's misrc_gui target and mwadc_ffi.dll (meson -Dmwadc=enabled; no mwadc.exe) with the
-     MSYS2 UCRT64 toolchain.
+     MSYS2 UCRT64 toolchain. A mwadc.exe an older build left in its
+     mwadc-cargo folder is deleted.
 
 .PARAMETER MisrcGui
   MISRC-GUI checkout. Default: MISRC-GUI next to this repository.
@@ -82,7 +84,7 @@ function Get-Hash([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm S
 
 # ---- 1. CLI -------------------------------------------------------------------------------------
 if (-not $SkipCli) {
-    Write-Host "== mwadc CLI"
+    Write-Host "== mwadc tools"
     & (Join-Path $PSScriptRoot "build.ps1")
 }
 
@@ -100,6 +102,7 @@ if (-not $SkipSync) {
     $pairs = [ordered]@{}
     foreach ($f in (Get-GitFiles $root @("."))) {
         if ($generatedNames -contains $f) { throw "$f exists in mwadc; it is generated in the mirror only" }
+        if ($f.StartsWith("docs/")) { continue }   # docs live in mwadc only
         if ($f.StartsWith($guiPrefix)) { $dst = $guiTarget + $f.Substring($guiPrefix.Length) }
         else { $dst = "$mirrorRel/$f" }
         $pairs[$dst] = Join-Path $root $f
@@ -233,6 +236,11 @@ if (-not $SkipGui) {
         # changed, while meson compile resolves target names from the previous configuration.
         Invoke-Checked "ninja" @("-C", $BuildDir, "misrc_gui.exe", "mwadc_ffi.dll")
         $bin = (Resolve-Path $BuildDir).Path
+        # Older builds also produced the CLI here; the tools live in mwadc's dist\ only.
+        foreach ($p in @("mwadc-cargo\release\mwadc.exe", "mwadc-cargo\release\mwadc.pdb", "mwadc-cargo\debug\mwadc.exe", "mwadc-cargo\debug\mwadc.pdb", "mwadc.exe", "mwadc.pdb")) {
+            $old = Join-Path $bin $p
+            if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force; Write-Host "removed stale $old" }
+        }
         Write-Host ""
         Write-Host "built $bin\misrc_gui.exe and $bin\mwadc_ffi.dll (run them from the same folder)"
     } finally {

@@ -98,7 +98,7 @@ impl<F: FnMut(&FrameRef) -> Result<()> + Send> FrameSink for F {
 
 #[derive(Clone, Debug)]
 pub struct StreamOptions {
-    /// Stop after this many frames (`None` = until stopped).
+    /// Stop after this many frames of stream time, skipped frames included (`None` = until stopped).
     pub frames: Option<u64>,
     /// Frame buffers in the pool (>= 2). More absorbs sink hiccups; each costs one frame of RAM.
     pub pool: usize,
@@ -508,7 +508,7 @@ fn dma_run(
     let a = api();
     let limit = opts.frames.unwrap_or(u64::MAX);
     let bi0 = ch.buffer_info()?;
-    let cmax = bi0.max_frames.max(1) as u32;
+    let cmax = bi0.max_frames.max(1);
     let t_start = Instant::now();
     let mut last_slot = bi0.newest_buffered;
     let mut last_new = Instant::now();
@@ -520,8 +520,14 @@ fn dma_run(
     // RF sample index of the next frame, skipped frames included (the audio lock's timeline).
     let mut rf_index = 0u64;
     let spf = geo.samples_per_frame() as u64;
+    let period_nominal = spf as f64 / geo.sample_rate_hz * 1e7;
+    // At the start the framestore still holds the previous stream's frames and the card has only
+    // just locked: nothing is delivered until the stream has settled (see below).
+    let mut settled = false;
+    let mut warm = 0u32;
+    let mut dropped = 0u32;
 
-    'outer: while sum.captured < limit && !opts.stop.load(Ordering::Relaxed) {
+    'outer: while sum.captured + sum.gaps < limit && !opts.stop.load(Ordering::Relaxed) {
         if notify_ev.wait(5) && notify != 0 {
             let mut st = 0u64;
             unsafe { (a.MWGetNotifyStatus)(ch.h, notify, &mut st) };
@@ -550,7 +556,7 @@ fn dma_run(
         let n_new = (newest as u32 + cmax - last_slot as u32) % cmax;
         sum.max_behind = sum.max_behind.max(n_new);
         for k in 1..=n_new {
-            if sum.captured >= limit || opts.stop.load(Ordering::Relaxed) {
+            if sum.captured + sum.gaps >= limit || opts.stop.load(Ordering::Relaxed) {
                 break 'outer;
             }
             let slot = ((last_slot as u32 + k) % cmax) as u8;
@@ -603,7 +609,7 @@ fn dma_run(
                     null(),
                     0,
                     0,
-                    if geo.format == Format::Rgb10 { sdk::COLOR_RGB } else { sdk::COLOR_YUV601 },
+                    if geo.format.is_rgb() { sdk::COLOR_RGB } else { sdk::COLOR_YUV601 },
                     sdk::QUANT_FULL,
                     sdk::SAT_UNKNOWN,
                 )
@@ -622,11 +628,30 @@ fn dma_run(
             let start = fi1.field_start_times[0];
             let torn = fi0.field_start_times[0] != start;
             let dt = prev_start.map(|p| start - p).unwrap_or(0);
+            if !settled {
+                // Start-up: read (warming up the DMA path) and drop frames until the framestore
+                // has turned over once with continuous, untorn frames and this reader is caught up.
+                let clean = !torn && start > 0 && (prev_start.is_none() || (dt as f64 / period_nominal).round() == 1.0);
+                warm = if clean { warm + 1 } else { 0 };
+                prev_start = Some(start);
+                free.push(buf);
+                dropped += 1;
+                if warm >= cmax && k == n_new {
+                    settled = true;
+                    say!("  [{:7.3}s] stream settled after {dropped} dropped frame(s)", t_start.elapsed().as_secs_f64());
+                } else if t_start.elapsed() > SETTLE_MAX {
+                    settled = true;
+                    warn!("!! the card's frames did not settle within {:.0} s of the start; recording anyway", SETTLE_MAX.as_secs_f64());
+                }
+                continue;
+            }
             if dt > 0 && dts.len() < 32 {
                 dts.push(dt);
             }
-            let period = median(&dts);
-            let gap = if period > 0 && dt > 0 { ((dt as f64 / period as f64).round() as i64 - 1).max(0) as u32 } else { 0 };
+            // Against the nominal period (the frame is exactly spf samples, blanking included), not
+            // one measured from the first frames: a skip right at the start would otherwise become
+            // the measured period and go unreported.
+            let gap = if dt > 0 { ((dt as f64 / period_nominal).round() as i64 - 1).max(0) as u32 } else { 0 };
             sum.gaps += gap as u64;
             sum.torn += torn as u64;
             if gap > 0 || torn {
@@ -660,6 +685,9 @@ fn dma_run(
     sum.period_100ns = median(&dts);
     Ok(sum)
 }
+
+/// Longest start-up settling before frames are delivered regardless (losses are then reported).
+const SETTLE_MAX: Duration = Duration::from_secs(5);
 
 fn median(v: &[i64]) -> i64 {
     if v.is_empty() {

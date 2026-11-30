@@ -81,6 +81,7 @@ enum { MW_SL_AFE, MW_SL_OFF_A, MW_SL_GAIN_A, MW_SL_OFF_B, MW_SL_GAIN_B, MW_SL_CO
 // Menus: one gui_dropdown id, indexed by row.
 #define MW_DROPDOWN "Mwadc"
 #define MW_MENU_W 270.0f
+#define MW_RATE_MENU_W 380.0f // fits "120.000 MSPS  10-bit  117% B/W - B off, A on ADC0"
 #define MW_MENU_ROW_H 22.0f
 
 // A new input or rate re-locks the card, which it cannot do while streaming: the capture restarts.
@@ -214,11 +215,24 @@ static int mw_menu_open_row(void)
     return -1;
 }
 
+// Rate menu rows: index of the i-th rate option offered for the current inputs (the 8-bit ones
+// only with two channels), -1 past the end; or the count with i < 0.
+static int mw_rate_row(const gui_app_t *app, int i)
+{
+    int n = 0;
+    for (int k = 0; k < gui_mwadc_rate_option_count; k++) {
+        if (!gui_mwadc_rate_option_shown(app, k)) continue;
+        if (n == i) return k;
+        n++;
+    }
+    return i < 0 ? n : -1;
+}
+
 static int mw_menu_count(const gui_app_t *app, int row)
 {
     if (row == MW_ROW_IN_A) return mw_card_input_count(app);
     if (row == MW_ROW_IN_B) return mw_card_input_count(app) + 1; // option 0 = Off
-    if (row == MW_ROW_RATE) return gui_mwadc_rate_choice_count;
+    if (row == MW_ROW_RATE) return mw_rate_row(app, -1);
     if (row == MW_ROW_INOFF) return gui_mwadc_input_offset_choice_count;
     return gui_mwadc_aa_choice_count;
 }
@@ -228,7 +242,7 @@ static int mw_menu_value(const gui_app_t *app, int row, int i)
 {
     if (row == MW_ROW_IN_A) return mw_card_input(app, i);
     if (row == MW_ROW_IN_B) return i == 0 ? -1 : mw_card_input(app, i - 1);
-    if (row == MW_ROW_RATE) return (int)gui_mwadc_rate_choices[i];
+    if (row == MW_ROW_RATE) return mw_rate_row(app, i); // a gui_mwadc_rate_options index
     if (row == MW_ROW_INOFF) return gui_mwadc_input_offset_choices[i];
     return gui_mwadc_aa_choices[i];
 }
@@ -238,7 +252,7 @@ static int mw_menu_current(const gui_app_t *app, int row)
     const gui_settings_t *s = &app->settings;
     int ia, ib;
     mw_inputs(app, &ia, &ib);
-    if (row == MW_ROW_RATE) return (int)gui_mwadc_effective_rate(app);
+    if (row == MW_ROW_RATE) return gui_mwadc_rate_option_current(app);
     if (row == MW_ROW_INOFF) return gui_mwadc_input_offset_of(app);
     return row == MW_ROW_IN_A ? ia : row == MW_ROW_IN_B ? ib : s->mwadc_aa_mhz;
 }
@@ -249,8 +263,12 @@ static bool mw_menu_label(const gui_app_t *app, int row, int i, char *dst, size_
 {
     const int v = mw_menu_value(app, row, i);
     if (row == MW_ROW_RATE) {
-        const bool ok = (uint32_t)v <= gui_mwadc_max_rate(app);
-        snprintf(dst, n, ok ? "%.3f MSPS" : "%.3f MSPS - B off, A on ADC0", v / 1e6);
+        // "<rate> <bits> <share of the card's PCIe link>": near 100% the card has little headroom to
+        // catch up after the system holds the capture up (mwadc docs/11 §4).
+        const gui_mwadc_rate_option_t *o = &gui_mwadc_rate_options[v];
+        const bool ok = gui_mwadc_rate_option_usable(app, v);
+        const int pct = (int)(gui_mwadc_rate_option_link_load(app, v) * 100.0 + 0.5);
+        snprintf(dst, n, "%.3f MSPS  %d-bit  %d%% B/W%s", o->hz / 1e6, o->bits, pct, ok ? "" : " - B off, A on ADC0");
         return ok;
     }
     if (row == MW_ROW_INOFF) {
@@ -282,16 +300,17 @@ static void render_mwadc_menu(const gui_app_t *app, int row)
     if (!btn.found) return;
     const int count = mw_menu_count(app, row);
     const float h = count * MW_MENU_ROW_H + 4.0f;
+    const float mw_w = row == MW_ROW_RATE ? MW_RATE_MENU_W : MW_MENU_W;
     const float lw = (float)gui_ui_get_layout_width(), lh = (float)gui_ui_get_layout_height();
     float x = btn.boundingBox.x, y = btn.boundingBox.y + btn.boundingBox.height + 2.0f;
     if (y + h > lh - 4.0f) y = btn.boundingBox.y - h - 2.0f;
     if (y < 4.0f) y = 4.0f;
-    if (x + MW_MENU_W > lw - 4.0f) x = lw - 4.0f - MW_MENU_W;
+    if (x + mw_w > lw - 4.0f) x = lw - 4.0f - mw_w;
     if (x < 4.0f) x = 4.0f;
     const int cur = mw_menu_current(app, row);
     static char labels[16][64];
     CLAY(CLAY_ID("MwadcMenu"), {
-        .layout = { .sizing = { CLAY_SIZING_FIXED(MW_MENU_W), CLAY_SIZING_FIXED(h) }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 0, 0, 2, 2 } },
+        .layout = { .sizing = { CLAY_SIZING_FIXED(mw_w), CLAY_SIZING_FIXED(h) }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 0, 0, 2, 2 } },
         .floating = { .attachTo = CLAY_ATTACH_TO_ROOT, .offset = { x, y }, .zIndex = 1, .clipTo = CLAY_CLIP_TO_NONE,
                       .attachPoints = { .element = CLAY_ATTACH_POINT_LEFT_TOP, .parent = CLAY_ATTACH_POINT_LEFT_TOP } },
         .backgroundColor = to_clay_color(COLOR_PANEL_BG),
@@ -326,7 +345,10 @@ static void mw_menu_choose(gui_app_t *app, int row, int i)
     if (v == mw_menu_current(app, row)) return;
     if (row == MW_ROW_IN_A) s->mwadc_input_a = v;
     else if (row == MW_ROW_IN_B) s->mwadc_input_b = v;
-    else if (row == MW_ROW_RATE) s->mwadc_rate_hz = (uint32_t)v;
+    else if (row == MW_ROW_RATE) {
+        s->mwadc_rate_hz = gui_mwadc_rate_options[v].hz;
+        s->mwadc_bits = gui_mwadc_rate_options[v].bits;
+    }
     else if (row == MW_ROW_INOFF) s->mwadc_input_offset = v;
     else s->mwadc_aa_mhz = v;
     gui_settings_save(s);
@@ -460,7 +482,7 @@ static void render_mwadc_levels(gui_app_t *app)
         const char cn = ch ? 'B' : 'A';
         double lo, hi, span, code_bits, enob;
         gui_mwadc_adc_window(adc, g, c, &lo, &hi);
-        gui_mwadc_effective_bits(adc, g, c, &span, &code_bits, &enob);
+        gui_mwadc_effective_bits(adc, g, c, gui_mwadc_link_bits(app), &span, &code_bits, &enob);
 
         const int o = gui_mwadc_offset_of(app, adc);
         snprintf(off_lbl[ch], sizeof(off_lbl[ch]), "2. Offset - CH %c (ADC%d)", cn, adc);
@@ -497,7 +519,7 @@ void gui_ui_mwadc_render_settings(gui_app_t *app)
     const int io = gui_mwadc_input_offset_of(app);
     snprintf(inoff, sizeof(inoff), io ? "%+d" : "0", io);
     const uint32_t eff_rate = gui_mwadc_effective_rate(app);
-    snprintf(rate, sizeof(rate), "%.3f MSPS", eff_rate / 1e6);
+    snprintf(rate, sizeof(rate), "%.3f MSPS %d-bit", eff_rate / 1e6, gui_mwadc_link_bits(app));
 
     CLAY_TEXT(CLAY_STRING("Magewell ADC:"),
         CLAY_TEXT_CONFIG({ .fontSize = FONT_SIZE_NORMAL, .textColor = to_clay_color(COLOR_TEXT_DIM) }));
@@ -512,7 +534,8 @@ void gui_ui_mwadc_render_settings(gui_app_t *app)
                                   "2nd ADC channel. 3 channel capture is available with mwadc CLI");
         render_mwadc_dropdown_row(MW_ROW_RATE, s_mw_switch_row == MW_ROW_RATE ? "Switching..." : rate,
                                   open == MW_ROW_RATE, s_mw_switch_row == MW_ROW_RATE, "Sample rate",
-                                  "Up to 100 MSPS with two channels, 160 MSPS with one.");
+                                  "Up to 100 MSPS with two channels (120 MSPS at 8 bits), 160 MSPS with one. "
+                                  "Values which are close to saturating PCIe bandwidth may be less reliable.");
 
         render_mwadc_group("ANALOG FRONT END");
         render_mwadc_dropdown_row(MW_ROW_AA, aa, open == MW_ROW_AA, false, "Low-pass",

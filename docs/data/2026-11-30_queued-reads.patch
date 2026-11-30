@@ -1,0 +1,476 @@
+--- a/core/src/win/stream.rs
++++ b/core/src/win/stream.rs
+@@ -14,6 +14,7 @@
+ //! never torn silently.
+ 
+ use std::alloc::{alloc_zeroed, dealloc, Layout};
++use std::collections::VecDeque;
+ use std::ptr::{null, NonNull};
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+@@ -493,6 +494,108 @@
+     }
+ }
+ 
++/// Capture requests kept in flight. The driver queues them and runs them back to back, and reports
++/// each completion as one record of a FIFO (`MWGetVideoCaptureStatus` pops one, with the request's
++/// context; progress records with `frame_completed` = 0 come in between, `context` 0 = empty). Only buffered (complete) slots are requested, so this adds no buffering: it keeps the
++/// DMA busy while this thread is not scheduled when it is several frames behind (docs/11 §4).
++const MAX_INFLIGHT: usize = 4;
++
++/// One capture request in flight.
++struct Pending {
++    ctx: u64,
++    slot: u8,
++    buf: FrameBuf,
++    /// Frame start of the slot when it was requested: the frame this request reads.
++    start0: i64,
++    /// Card time by which the transfer ends at the latest (estimated when issued, behind the
++    /// requests ahead of it). If the card began rewriting the slot before then, the read is torn.
++    dma_end: i64,
++    issued: Instant,
++}
++
++/// Issue a capture request of `slot` into `buf`.
++fn request(ch: &Channel, geo: &Geometry, slot: u8, buf: &mut FrameBuf, ctx: u64) -> Result<()> {
++    let r = unsafe {
++        (api().MWCaptureVideoFrameToVirtualAddressEx)(
++            ch.h,
++            slot as i32,
++            buf.as_mut_ptr(),
++            geo.frame_bytes as u32,
++            geo.stride as u32,
++            0,
++            ctx,
++            geo.format.fourcc(),
++            geo.cx as i32,
++            geo.cy as i32,
++            0,
++            0,
++            0,
++            null(),
++            0,
++            100,
++            0,
++            100,
++            0,
++            0, // MWCAP_VIDEO_DEINTERLACE_WEAVE
++            0, // MWCAP_VIDEO_ASPECT_RATIO_IGNORE
++            null(),
++            null(),
++            0,
++            0,
++            if geo.format == Format::Rgb10 { sdk::COLOR_RGB } else { sdk::COLOR_YUV601 },
++            sdk::QUANT_FULL,
++            sdk::SAT_UNKNOWN,
++        )
++    };
++    check(r, "MWCaptureVideoFrameToVirtualAddressEx")
++}
++
++/// A finished request, with the slot's frame info read right at completion (the card may start
++/// rewriting the slot soon after, so it cannot wait until the frame is handled).
++type Done = (Pending, Instant, sdk::FrameInfo);
++
++/// Pop the driver's completion records; the requests they finish are appended to `done`, in order.
++/// Returns at the first progress record too: the next completion is then still running.
++fn completions(ch: &Channel, inflight: &mut VecDeque<Pending>, done: &mut Vec<Done>) -> Result<()> {
++    loop {
++        let st = ch.capture_status()?;
++        let ctx = { st.context };
++        if ctx == 0 {
++            return Ok(());
++        }
++        if st.frame_completed == 0 {
++            return Ok(()); // a progress record: the request at the front is still running
++        }
++        let Some(front) = inflight.front() else {
++            bail!("capture completion {ctx} with no request in flight");
++        };
++        if front.ctx != ctx {
++            bail!("capture completion {ctx} out of order (expected {})", front.ctx);
++        }
++        let t = Instant::now();
++        let fi = ch.frame_info(front.slot)?;
++        done.push((inflight.pop_front().unwrap(), t, fi));
++    }
++}
++
++/// Wait (up to 2 s each) for the requests still in flight and give their buffers back. Must run
++/// before the buffers are unpinned or freed: the card may still be writing them.
++fn drain(ch: &Channel, cap_ev: &Event, inflight: &mut VecDeque<Pending>, free: &mut Vec<FrameBuf>) {
++    let mut done = Vec::new();
++    while !inflight.is_empty() {
++        let signalled = cap_ev.wait(2000);
++        if completions(ch, inflight, &mut done).is_err() || (!signalled && done.is_empty()) {
++            // The driver lost track of them: never hand these buffers out or free them again.
++            warn!("!! {} capture request(s) did not complete; their buffers are leaked", inflight.len());
++            for p in inflight.drain(..) {
++                std::mem::forget(p.buf);
++            }
++            break;
++        }
++        free.extend(done.drain(..).map(|(p, _, _)| p.buf));
++    }
++}
++
+ #[allow(clippy::too_many_arguments)]
+ fn dma_run(
+     ch: &Channel,
+@@ -505,13 +608,46 @@
+     free_rx: &Receiver<FrameBuf>,
+     work_tx: &SyncSender<(FrameBuf, Meta)>,
+ ) -> Result<Summary> {
++    let mut inflight: VecDeque<Pending> = VecDeque::new();
++    let r = dma_loop_inner(ch, geo, opts, cap_ev, notify_ev, notify, free, free_rx, work_tx, &mut inflight);
++    drain(ch, cap_ev, &mut inflight, free);
++    r
++}
++
++#[allow(clippy::too_many_arguments)]
++fn dma_loop_inner(
++    ch: &Channel,
++    geo: &Geometry,
++    opts: &StreamOptions,
++    cap_ev: &Event,
++    notify_ev: &Event,
++    notify: u64,
++    free: &mut Vec<FrameBuf>,
++    free_rx: &Receiver<FrameBuf>,
++    work_tx: &SyncSender<(FrameBuf, Meta)>,
++    inflight: &mut VecDeque<Pending>,
++) -> Result<Summary> {
+     let a = api();
+     let limit = opts.frames.unwrap_or(u64::MAX);
+     let bi0 = ch.buffer_info()?;
+     let cmax = bi0.max_frames.max(1);
+     let t_start = Instant::now();
+-    let mut last_slot = bi0.newest_buffered;
++    // Newest buffered slot seen, and the last slot requested.
++    let mut newest = bi0.newest_buffered;
++    let mut newest_start = { ch.frame_info(newest)?.field_start_times }[0];
++    let mut last_req = newest;
++    // Frame start of the last requested slot (None until the first request).
++    let mut last_req_start: Option<i64> = None;
++    // Transfer time of one frame (ms); starts at a full period until measured.
++    let p_ms = geo.samples_per_frame() as f64 / geo.sample_rate_hz * 1e3;
++    let mut read_est_ms = 0.9 * p_ms;
++    let mut reads: VecDeque<f64> = VecDeque::new();
++    // Card time at which the last requested transfer ends (estimated).
++    let mut dma_end_prev = 0i64;
+     let mut last_new = Instant::now();
++    let mut next_ctx = 1u64;
++    let mut last_done = Instant::now();
++    let mut done: Vec<Done> = Vec::new();
+     let mut prev_start: Option<i64> = None;
+     let mut dts: Vec<i64> = Vec::new();
+     let mut sum = Summary::default();
+@@ -527,8 +663,11 @@
+     let mut warm = 0u32;
+     let mut dropped = 0u32;
+ 
+-    'outer: while sum.captured + sum.gaps < limit && !opts.stop.load(Ordering::Relaxed) {
+-        if notify_ev.wait(5) && notify != 0 {
++    while sum.captured + sum.gaps < limit && !opts.stop.load(Ordering::Relaxed) {
++        // Wait for a completion while requests are in flight, else for the card's notifications.
++        if !inflight.is_empty() {
++            cap_ev.wait(5);
++        } else if notify_ev.wait(5) && notify != 0 {
+             let mut st = 0u64;
+             unsafe { (a.MWGetNotifyStatus)(ch.h, notify, &mut st) };
+             if st & !sdk::NOTIFY_VIDEO_FRAME_BUFFERED != 0 {
+@@ -544,99 +683,46 @@
+                 last_state = st;
+             }
+         }
+-        let newest = ch.buffer_info()?.newest_buffered;
+-        if newest == last_slot {
+-            if last_new.elapsed() > opts.stall {
+-                warn!("  no new frame for {:.1}s: stopping (FPGA input writer not running?)", opts.stall.as_secs_f64());
+-                sum.stalled = true;
+-                break;
+-            }
+-            continue;
+-        }
+-        let n_new = (newest as u32 + cmax - last_slot as u32) % cmax;
+-        sum.max_behind = sum.max_behind.max(n_new);
+-        for k in 1..=n_new {
+-            if sum.captured + sum.gaps >= limit || opts.stop.load(Ordering::Relaxed) {
+-                break 'outer;
+-            }
+-            let slot = ((last_slot as u32 + k) % cmax) as u8;
+-            let fi0 = ch.frame_info(slot)?;
+-            let mut buf = match free.pop() {
+-                Some(b) => b,
+-                None => {
+-                    // Pool empty: the sink is behind. Say how long it held the stream up, so a skip
+-                    // that follows can be told apart from a DMA-side stall.
+-                    let t_wait = Instant::now();
+-                    let b = loop {
+-                        match free_rx.recv_timeout(Duration::from_millis(100)) {
+-                            Ok(b) => break b,
+-                            Err(RecvTimeoutError::Timeout) if !opts.stop.load(Ordering::Relaxed) => continue,
+-                            Err(_) => break 'outer,
+-                        }
+-                    };
+-                    let waited = t_wait.elapsed();
+-                    if waited >= Duration::from_millis(20) {
+-                        warn!("  [{:7.3}s] frame pool empty: waited {:.0} ms for the sink", t_start.elapsed().as_secs_f64(), waited.as_secs_f64() * 1e3);
+-                    }
+-                    b
+-                }
+-            };
+-            let t0 = Instant::now();
+-            let r = unsafe {
+-                (a.MWCaptureVideoFrameToVirtualAddressEx)(
+-                    ch.h,
+-                    slot as i32,
+-                    buf.as_mut_ptr(),
+-                    geo.frame_bytes as u32,
+-                    geo.stride as u32,
+-                    0,
+-                    0,
+-                    geo.format.fourcc(),
+-                    geo.cx as i32,
+-                    geo.cy as i32,
+-                    0,
+-                    0,
+-                    0,
+-                    null(),
+-                    0,
+-                    100,
+-                    0,
+-                    100,
+-                    0,
+-                    0, // MWCAP_VIDEO_DEINTERLACE_WEAVE
+-                    0, // MWCAP_VIDEO_ASPECT_RATIO_IGNORE
+-                    null(),
+-                    null(),
+-                    0,
+-                    0,
+-                    if geo.format == Format::Rgb10 { sdk::COLOR_RGB } else { sdk::COLOR_YUV601 },
+-                    sdk::QUANT_FULL,
+-                    sdk::SAT_UNKNOWN,
+-                )
+-            };
+-            check(r, "MWCaptureVideoFrameToVirtualAddressEx")?;
+-            loop {
+-                if !cap_ev.wait(2000) {
+-                    bail!("capture of slot {slot} did not complete within 2 s");
+-                }
+-                if ch.capture_status()?.frame_completed != 0 {
+-                    break;
++
++        // Finished requests, in order.
++        completions(ch, inflight, &mut done)?;
++        for (p, t_done, fi1) in done.drain(..) {
++            // Transfer time of this frame alone: from when the card could start on it.
++            let read_us = t_done.saturating_duration_since(p.issued.max(last_done)).as_micros() as u32;
++            last_done = t_done;
++            // Slowest of the recent transfers, for the skip rule (a completion this thread saw
++            // late says nothing about the transfer: left out).
++            if (read_us as f64) < 1.2e3 * p_ms {
++                if reads.len() == 16 {
++                    reads.pop_front();
+                 }
++                reads.push_back(read_us as f64 / 1e3);
++                read_est_ms = reads.iter().cloned().fold(0.0, f64::max);
++            }
++            // The slot may hold a newer frame by now (this thread may have been held up after the
++            // transfer). The transfer read p.start0's frame unless the card began rewriting the
++            // slot before the transfer ended: then the top of the frame is the newer one.
++            let s1 = fi1.field_start_times[0];
++            let start = p.start0;
++            let torn = s1 != p.start0 && s1 < p.dma_end;
++            let dt = prev_start.map(|q| start - q).unwrap_or(0);
++            if prev_start.is_some() && dt <= 0 {
++                // Older than a frame already handled (its slot was overwritten while queued and a
++                // later request already returned the newer frame): never deliver out of order.
++                warn!("  [{:7.3}s] slot {}: frame older than the last one, dropped", t_start.elapsed().as_secs_f64(), p.slot);
++                free.push(p.buf);
++                continue;
+             }
+-            let read_us = t0.elapsed().as_micros() as u32;
+-            let fi1 = ch.frame_info(slot)?;
+-            let start = fi1.field_start_times[0];
+-            let torn = fi0.field_start_times[0] != start;
+-            let dt = prev_start.map(|p| start - p).unwrap_or(0);
+             if !settled {
+                 // Start-up: read (warming up the DMA path) and drop frames until the framestore
+                 // has turned over once with continuous, untorn frames and this reader is caught up.
+                 let clean = !torn && start > 0 && (prev_start.is_none() || (dt as f64 / period_nominal).round() == 1.0);
+                 warm = if clean { warm + 1 } else { 0 };
+                 prev_start = Some(start);
+-                free.push(buf);
++                free.push(p.buf);
+                 dropped += 1;
+-                if warm >= cmax && k == n_new {
++                let caught_up = inflight.is_empty() && p.slot == newest;
++                if warm >= cmax && caught_up {
+                     settled = true;
+                     say!("  [{:7.3}s] stream settled after {dropped} dropped frame(s)", t_start.elapsed().as_secs_f64());
+                 } else if t_start.elapsed() > SETTLE_MAX {
+@@ -645,6 +731,10 @@
+                 }
+                 continue;
+             }
++            if sum.captured + sum.gaps >= limit {
++                free.push(p.buf); // requested before the limit was reached
++                continue;
++            }
+             if dt > 0 && dts.len() < 32 {
+                 dts.push(dt);
+             }
+@@ -655,13 +745,14 @@
+             sum.gaps += gap as u64;
+             sum.torn += torn as u64;
+             if gap > 0 || torn {
++                let behind = (newest as u32 + cmax - p.slot as u32) % cmax;
+                 warn!(
+-                    "  [{:7.3}s] frame {}: {} skipped before it{}, {} slot(s) were waiting (framestore {cmax})",
++                    "  [{:7.3}s] frame {}: {} skipped before it{}, {} newer slot(s) waiting (framestore {cmax})",
+                     t_start.elapsed().as_secs_f64(),
+                     sum.captured,
+                     gap,
+                     if torn { ", torn" } else { "" },
+-                    n_new
++                    behind
+                 );
+             }
+             rf_index += gap as u64 * spf;
+@@ -671,19 +762,107 @@
+                 c.frame(start, rf_index);
+             }
+             rf_index += spf;
+-            let m = Meta { seq: sum.captured, slot, start, buffered: { fi1.field_buffered_times }[0], gap, torn, read_us };
+-            if work_tx.send((buf, m)).is_err() {
+-                break 'outer; // sink thread gone
++            let m = Meta { seq: sum.captured, slot: p.slot, start, buffered: if s1 == start { fi1.field_buffered_times[0] } else { -1 }, gap, torn, read_us };
++            if work_tx.send((p.buf, m)).is_err() {
++                return Ok(finish(sum, t_start, &dts)); // sink thread gone
+             }
+             prev_start = Some(start);
+             sum.captured += 1;
+         }
+-        last_slot = newest;
+-        last_new = Instant::now();
++
++        // New buffered slots: request them in order, up to MAX_INFLIGHT at a time.
++        let n = ch.buffer_info()?.newest_buffered;
++        let ns = { ch.frame_info(n)?.field_start_times }[0];
++        if ns != newest_start {
++            newest = n;
++            newest_start = ns;
++            last_new = Instant::now();
++        } else if inflight.is_empty() && last_new.elapsed() > opts.stall {
++            warn!("  no new frame for {:.1}s: stopping (FPGA input writer not running?)", opts.stall.as_secs_f64());
++            sum.stalled = true;
++            break;
++        }
++        // Frames buffered but not requested yet. From the timestamps: slot numbers wrap, so a
++        // reader a whole framestore behind would think it was nearly caught up.
++        let mut waiting = match last_req_start {
++            Some(t) => ((newest_start - t) as f64 / period_nominal).round().max(0.0) as u32,
++            None => (newest as u32 + cmax - last_req as u32) % cmax,
++        };
++        sum.max_behind = sum.max_behind.max(waiting + inflight.len() as u32);
++        // The card writes the slot after `newest` now, then the slots already read, then the
++        // oldest buffered ones. Request a buffered slot only if its transfer (after the ones in
++        // flight) ends before the card gets to it; skip it otherwise: reading it would give a
++        // newer frame, torn or out of order, and the timestamps report a skipped one as lost.
++        loop {
++            if waiting == 0 {
++                break;
++            }
++            // On the card's clock: the slot after `newest` began at newest_start + P; after it the
++            // card writes the (cmax - 1 - waiting) slots already read or in flight, then the
++            // oldest buffered one.
++            let overwrite_at = newest_start as f64 + (cmax - waiting.min(cmax - 1) + 1) as f64 * period_nominal;
++            let overwrite_ms = (overwrite_at - ch.device_time()? as f64) / 1e4;
++            let done_ms = (inflight.len() + 1) as f64 * read_est_ms + 2.0;
++            if done_ms < overwrite_ms {
++                break;
++            }
++            // The oldest buffered frame is lost either way: move past it.
++            let skip_to = if waiting >= cmax { waiting - (cmax - 1) } else { 1 };
++            last_req = ((last_req as u32 + skip_to) % cmax) as u8;
++            last_req_start = Some(last_req_start.unwrap_or(newest_start) + (skip_to as f64 * period_nominal).round() as i64);
++            waiting -= skip_to;
++        }
++        while inflight.len() < MAX_INFLIGHT && waiting > 0 {
++            let mut buf = match free.pop().or_else(|| free_rx.try_recv().ok()) {
++                Some(b) => b,
++                None if !inflight.is_empty() => break, // completions come first
++                None => {
++                    // Pool empty: the sink is behind. Say how long it held the stream up, so a skip
++                    // that follows can be told apart from a DMA-side stall.
++                    let t_wait = Instant::now();
++                    let b = loop {
++                        match free_rx.recv_timeout(Duration::from_millis(100)) {
++                            Ok(b) => break Some(b),
++                            Err(RecvTimeoutError::Timeout) if !opts.stop.load(Ordering::Relaxed) => continue,
++                            Err(_) => break None,
++                        }
++                    };
++                    let Some(b) = b else { return Ok(finish(sum, t_start, &dts)) };
++                    let waited = t_wait.elapsed();
++                    if waited >= Duration::from_millis(20) {
++                        warn!("  [{:7.3}s] frame pool empty: waited {:.0} ms for the sink", t_start.elapsed().as_secs_f64(), waited.as_secs_f64() * 1e3);
++                    }
++                    b
++                }
++            };
++            let slot = ((last_req as u32 + 1) % cmax) as u8;
++            let start0 = { ch.frame_info(slot)?.field_start_times }[0];
++            let dma_end = ch.device_time()?.max(dma_end_prev) + (read_est_ms * 1e4) as i64;
++            dma_end_prev = dma_end;
++            let ctx = next_ctx;
++            next_ctx += 1;
++            if let Err(e) = request(ch, geo, slot, &mut buf, ctx) {
++                free.push(buf);
++                return Err(e);
++            }
++            inflight.push_back(Pending { ctx, slot, buf, start0, dma_end, issued: Instant::now() });
++            last_req = slot;
++            last_req_start = Some(start0);
++            waiting -= 1;
++        }
++        if let Some(p) = inflight.front() {
++            if p.issued.elapsed() > Duration::from_secs(2) && last_done.elapsed() > Duration::from_secs(2) {
++                bail!("capture of slot {} did not complete within 2 s", p.slot);
++            }
++        }
+     }
++    Ok(finish(sum, t_start, &dts))
++}
++
++fn finish(mut sum: Summary, t_start: Instant, dts: &[i64]) -> Summary {
+     sum.seconds = t_start.elapsed().as_secs_f64();
+-    sum.period_100ns = median(&dts);
+-    Ok(sum)
++    sum.period_100ns = median(dts);
++    sum
+ }
+ 
+ /// Longest start-up settling before frames are delivered regardless (losses are then reported).
+--- a/core/src/win/sdk.rs
++++ b/core/src/win/sdk.rs
+@@ -266,6 +266,7 @@
+     fn MWGetVideoBufferInfo(HChannel, *mut BufferInfo) -> i32;
+     fn MWGetVideoFrameInfo(HChannel, u8, *mut FrameInfo) -> i32;
+     fn MWGetVideoCaptureStatus(HChannel, *mut CaptureStatus) -> i32;
++    fn MWGetDeviceTime(HChannel, *mut i64) -> i32;
+     fn MWCaptureVideoFrameToVirtualAddressEx(
+         HChannel, i32, *mut u8, u32, u32, u8, u64, u32, i32, i32,
+         u32, i32, u64, *const c_void, i32,
+@@ -456,6 +457,10 @@
+     pub fn buffer_info(&self) -> Result<BufferInfo> {
+         get!(self, MWGetVideoBufferInfo, BufferInfo)
+     }
++    /// The card's clock (100 ns), the one frame and audio timestamps use.
++    pub fn device_time(&self) -> Result<i64> {
++        get!(self, MWGetDeviceTime, i64)
++    }
+     pub fn capture_status(&self) -> Result<CaptureStatus> {
+         get!(self, MWGetVideoCaptureStatus, CaptureStatus)
+     }
