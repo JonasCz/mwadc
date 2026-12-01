@@ -469,8 +469,10 @@ impl Channel {
     pub fn custom_timing_count(&self) -> Result<u32> {
         get!(self, MWGetCustomVideoTimingsCount, u32)
     }
-    pub fn temperature(&self) -> Result<u32> {
-        get!(self, MWGetTemperature, u32)
+    /// FPGA core temperature in °C (the SDK reports tenths of a degree).
+    pub fn temperature(&self) -> Result<f64> {
+        let t: u32 = get!(self, MWGetTemperature, u32)?;
+        Ok(t as f64 / 10.0)
     }
     pub fn frame_info(&self, slot: u8) -> Result<FrameInfo> {
         let mut v = FrameInfo::default();

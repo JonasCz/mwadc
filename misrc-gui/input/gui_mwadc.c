@@ -48,6 +48,7 @@ extern __declspec(dllimport) void *__stdcall LoadLibraryW(const wchar_t *);
 extern __declspec(dllimport) void *__stdcall GetProcAddress(void *, const char *);
 extern __declspec(dllimport) void __stdcall AcquireSRWLockExclusive(void *);
 extern __declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(void *);
+extern __declspec(dllimport) unsigned char __stdcall TryAcquireSRWLockExclusive(void *);
 
 //-----------------------------------------------------------------------------
 // Tables
@@ -114,6 +115,7 @@ static struct {
     int          (*audio_start)(mwadc_device *, uint32_t, mwadc_audio_fn, void *, mwadc_audio_info *);
     int          (*audio_stop)(mwadc_device *);
     double       (*link_load)(uint32_t, double);
+    int          (*temperature)(mwadc_device *, double *);
 } mw;
 
 static int s_load_state = 0; // 0 = not tried, 1 = loaded, -1 = unavailable
@@ -154,6 +156,7 @@ bool gui_mwadc_available(void) {
     MW_LOAD(audio_start, "mwadc_audio_start");
     MW_LOAD(audio_stop, "mwadc_audio_stop");
     MW_LOAD(link_load, "mwadc_link_load");
+    MW_LOAD(temperature, "mwadc_temperature");
 #undef MW_LOAD
     if (mw.api_version() != MWADC_API_VERSION) {
         fprintf(stderr, "[MWADC] mwadc_ffi.dll API %u, expected %u\n", mw.api_version(), MWADC_API_VERSION);
@@ -1069,10 +1072,30 @@ int gui_mwadc_settle_seconds(void) {
     return now > t ? (int)((now - t) / 1000u) : 0;
 }
 
+// Last FPGA temperature read (NAN = none) and when (get_time_ms), for gui_mwadc_temperature.
+static double s_temp_c = NAN;
+static uint64_t s_temp_ms;
+
+bool gui_mwadc_temperature(double *celsius) {
+    if (s_load_state <= 0 || !celsius) return false;
+    const uint64_t now = get_time_ms();
+    // Once a second; never wait for s_lock (held for seconds while the card arms): keep the last value.
+    if (now - s_temp_ms >= 1000u && TryAcquireSRWLockExclusive(&s_lock)) {
+        double t;
+        s_temp_c = (s_dev && mw.temperature(s_dev, &t) == 0) ? t : NAN;
+        s_temp_ms = now;
+        unlock();
+    }
+    if (isnan(s_temp_c)) return false;
+    *celsius = s_temp_c;
+    return true;
+}
+
 void gui_mwadc_release(void) {
     if (s_load_state <= 0) return;
     if (s_app && atomic_load(&s_running)) gui_mwadc_stop(s_app);
     lock();
+    s_temp_c = NAN;
     if (s_dev) {
         mw.close(s_dev); // stops, restores the card
         s_dev = NULL;

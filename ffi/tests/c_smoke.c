@@ -36,6 +36,7 @@ static struct {
     int (*stop)(mwadc_device *);
     int (*audio_start)(mwadc_device *, uint32_t, mwadc_audio_fn, void *, mwadc_audio_info *);
     int (*audio_stop)(mwadc_device *);
+    int (*temperature)(mwadc_device *, double *);
 } mw;
 
 static atomic_ullong frames, gaps, sum_a;
@@ -122,7 +123,7 @@ int main(int argc, char **argv) {
     L(list, "mwadc_list") L(config_new, "mwadc_config_new") L(config_free, "mwadc_config_free")
     L(config_set, "mwadc_config_set") L(open, "mwadc_open") L(close, "mwadc_close") L(arm, "mwadc_arm")
     L(start, "mwadc_start") L(stop, "mwadc_stop")
-    L(audio_start, "mwadc_audio_start") L(audio_stop, "mwadc_audio_stop")
+    L(audio_start, "mwadc_audio_start") L(audio_stop, "mwadc_audio_stop") L(temperature, "mwadc_temperature")
     if (mw.api_version() != MWADC_API_VERSION) { printf("FAIL: API version\n"); return 1; }
     mw.set_log(on_log, NULL, MWADC_LOG_WARN);
 
@@ -133,6 +134,10 @@ int main(int argc, char **argv) {
 
     mwadc_device *d = mw.open(NULL, board, channel, -1);
     if (!d) { printf("FAIL open: %s\n", mw.last_error()); return 1; }
+    double temp_c;
+    CHECK(mw.temperature(d, &temp_c));
+    printf("FPGA temperature: %.1f C\n", temp_c);
+    if (temp_c < 10.0 || temp_c > 125.0) { printf("FAIL: implausible temperature\n"); return 1; }
     mwadc_audio_info ai;
     CHECK(mw.audio_start(d, 0, on_audio, NULL, &ai));
     printf("audio: %u Hz, %u bit, %u ch, valid %#x, source %#x\n", ai.sample_rate, ai.bits_per_sample, ai.channels, ai.channel_valid, ai.source);

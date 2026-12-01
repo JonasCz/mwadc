@@ -170,6 +170,10 @@ int gui_mwadc_apply_settings(gui_app_t *app);
 // Put the card back to normal video use and close it (app exit, other device).
 void gui_mwadc_release(void);
 
+// FPGA core temperature (degrees C) of the open card, read at most once a second (UI thread).
+// False while no card is open (before the first capture, after gui_mwadc_release).
+bool gui_mwadc_temperature(double *celsius);
+
 #endif // ENABLE_MWADC
 
 #endif // GUI_MWADC_H

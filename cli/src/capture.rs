@@ -526,7 +526,10 @@ fn capture(a: &CaptureArgs, plan: &Plan, dev: &mut mwadc_core::win::Device) -> i
     }
     let mut low_space_reported = false;
     while stream.is_running() {
-        let (line, low) = status_line(&shared, &writers, &volumes, spf, rate, a.stop_after);
+        let (mut line, low) = status_line(&shared, &writers, &volumes, spf, rate, a.stop_after);
+        if let Ok(t) = dev.temperature() {
+            line += &format!("  FPGA {t:.0} C");
+        }
         term::status(&line);
         if let Some(v) = low.filter(|_| !low_space_reported) {
             low_space_reported = true;

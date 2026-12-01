@@ -38,7 +38,7 @@
 extern "C" {
 #endif
 
-#define MWADC_API_VERSION 8
+#define MWADC_API_VERSION 9
 
 #if defined(_WIN32) && !defined(MWADC_STATIC)
 #  define MWADC_FN __declspec(dllimport)
@@ -164,6 +164,9 @@ MWADC_FN mwadc_device *mwadc_open(const char *sdk_dll, int board, int channel, i
 /* Stops a running stream, restores the card, frees the handle. */
 MWADC_FN void         mwadc_close(mwadc_device *dev);
 MWADC_FN int          mwadc_info(mwadc_device *dev, mwadc_device_info *out);
+/* FPGA core temperature in degrees C (0.1 C steps; ~80 C idle is normal). Any time the device is open, from
+ * any thread; never waits for mwadc_arm. (API 9) */
+MWADC_FN int          mwadc_temperature(mwadc_device *dev, double *celsius);
 
 MWADC_FN int          mwadc_arm(mwadc_device *dev, const mwadc_config *cfg, mwadc_stream_info *info);
 MWADC_FN int          mwadc_is_armed(mwadc_device *dev);

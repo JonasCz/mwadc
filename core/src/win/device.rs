@@ -166,6 +166,17 @@ impl Device {
         &self.ch
     }
 
+    /// The channel, shareable with other threads (SDK queries such as the temperature need no
+    /// other state of the device, so they can run while it is armed or streaming).
+    pub fn shared_channel(&self) -> Arc<Channel> {
+        self.ch.clone()
+    }
+
+    /// FPGA core temperature in °C.
+    pub fn temperature(&self) -> Result<f64> {
+        self.ch.temperature()
+    }
+
     pub fn armed(&self) -> Option<&Armed> {
         self.armed.as_ref()
     }

@@ -37,6 +37,16 @@ bool gui_ui_selected_device_is_mwadc(const gui_app_t *app)
     return app->devices[app->selected_device].type == DEVICE_TYPE_MWADC;
 }
 
+// True when RF channel `ch` (0 = A, 1 = B) of the selected Magewell card has an input selected
+// (B is off when its input is Off or clashes with A). Capture RF A/B only apply then.
+bool gui_ui_mwadc_channel_has_input(const gui_app_t *app, int ch)
+{
+    if (ch == 0) return gui_mwadc_input_on_card(app, app->settings.mwadc_input_a);
+    int ia, ib;
+    gui_mwadc_effective_inputs(app, &ia, &ib);
+    return ib >= 0;
+}
+
 // Magewell rows: a fixed-width control on the left, the setting's name and a short
 // always-visible description on the right (the GUI has no tooltip widget).
 #define MW_CONTROL_W 200.0f // fits "Component Pb (-> ADC2)"
@@ -81,7 +91,7 @@ enum { MW_SL_AFE, MW_SL_OFF_A, MW_SL_GAIN_A, MW_SL_OFF_B, MW_SL_GAIN_B, MW_SL_CO
 // Menus: one gui_dropdown id, indexed by row.
 #define MW_DROPDOWN "Mwadc"
 #define MW_MENU_W 270.0f
-#define MW_RATE_MENU_W 380.0f // fits "120.000 MSPS  10-bit  (117% B/W) - B off, A on ADC0"
+#define MW_RATE_MENU_W 380.0f // fits "120.000 MSPS  10-bit  (117% PCIe b/w) - B off, A on ADC0"
 #define MW_LINK_SHOWN 75       // rate menu: show the link share from this many percent on
 #define MW_MENU_ROW_H 22.0f
 
@@ -271,7 +281,7 @@ static bool mw_menu_label(const gui_app_t *app, int row, int i, char *dst, size_
         const bool ok = gui_mwadc_rate_option_usable(app, v);
         const int pct = (int)(gui_mwadc_rate_option_link_load(app, v) * 100.0 + 0.5);
         char bw[24] = "";
-        if (pct >= MW_LINK_SHOWN) snprintf(bw, sizeof(bw), "  (%d%% B/W)", pct);
+        if (pct >= MW_LINK_SHOWN) snprintf(bw, sizeof(bw), "  (%d%% PCIe b/w)", pct);
         snprintf(dst, n, "%.3f MSPS  %d-bit%s%s", o->hz / 1e6, o->bits, bw, ok ? "" : " - B off, A on ADC0");
         return ok;
     }

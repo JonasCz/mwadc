@@ -174,7 +174,7 @@ fn sdk_state(dev: &Device) -> Result<()> {
     say!("framestore: {} slots", { ch.buffer_info()?.max_frames });
     say!("custom timings stored: {}", ch.custom_timing_count()?);
     if let Ok(t) = ch.temperature() {
-        say!("core temperature: {:.1} C", t as f64 / 10.0);
+        say!("core temperature: {t:.1} C");
     }
     Ok(())
 }
@@ -270,13 +270,14 @@ fn probe(o: &CardArgs, no_dumps: bool, out: &Path) -> Result<()> {
 
 fn status_line(dev: &mut Device) -> String {
     let st = dev.signal().map(|s| sdk::state_name(s.state)).unwrap_or("?");
+    let temp = dev.temperature().map(|t| format!("{t:.1} C")).unwrap_or_else(|_| "?".into());
     let ks = &mut dev.ks;
     let r = |ks: &mut KsDevice, d: u8, reg: u8| ks.rd_raw(d, reg).map(|v| format!("{v:02x}")).unwrap_or_else(|_| "??".into());
     let cp = ks.rd_raw(Map::Io.addr(), IO_CP_ADDR).unwrap_or(Map::Cp.addr());
     let ff = r(ks, cp, 0xFF);
     let io30 = r(ks, Map::Io.addr(), 0x30);
     let ctrl = ks.bar0_read(0x2020).map(|v| format!("{v:#x}")).unwrap_or_else(|_| "?".into());
-    format!("state {st} | CP at {cp:#04x}, CP FF {ff} (free-run = bit 4) | IO 30 {io30} (voltage clamp = bit 7) | capture ctrl {ctrl}")
+    format!("state {st} | CP at {cp:#04x}, CP FF {ff} (free-run = bit 4) | IO 30 {io30} (voltage clamp = bit 7) | capture ctrl {ctrl} | FPGA {temp}")
 }
 
 fn status(o: &CardArgs, watch: f64) -> Result<()> {

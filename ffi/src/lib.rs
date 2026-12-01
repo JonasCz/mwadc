@@ -18,7 +18,7 @@ use mwadc_core::config::{CaptureConfig, KEYS};
 use mwadc_core::fourcc::Format;
 use mwadc_core::log::{self, Level};
 
-pub const API_VERSION: u32 = 8;
+pub const API_VERSION: u32 = 9;
 
 /// `mwadc_audio_start` flag: deliver the line-in locked to the RF clock (API 4).
 pub const AUDIO_LOCK_RF: u32 = 1;
@@ -307,7 +307,9 @@ pub extern "C" fn mwadc_link_load(format: u32, rate_hz: f64) -> f64 {
 #[cfg(windows)]
 mod dev {
     use super::*;
+    use mwadc_core::win::sdk::Channel;
     use mwadc_core::win::{self, AudioSink, AudioStream, Device, DeviceInfo as Info, FrameRef, LockedSink, Selector, Stream, StreamOptions};
+    use std::sync::Arc;
 
     fn fill_device(o: &mut DeviceInfo, d: &Info) {
         o.index = d.index;
@@ -322,6 +324,8 @@ mod dev {
 
     pub struct Handle {
         inner: Mutex<Inner>,
+        /// The SDK channel outside the lock, for queries that must not wait for an arm (seconds).
+        ch: Arc<Channel>,
     }
 
     struct Inner {
@@ -374,7 +378,8 @@ mod dev {
                 device: (board < 0 && sdk_index >= 0).then_some(sdk_index),
             };
             let dev = Device::open(&sel, dll.as_deref())?;
-            Ok(Box::into_raw(Box::new(Handle { inner: Mutex::new(Inner { stream: None, audio: None, dev }) })))
+            let ch = dev.shared_channel();
+            Ok(Box::into_raw(Box::new(Handle { inner: Mutex::new(Inner { stream: None, audio: None, dev }), ch })))
         })
     }
 
@@ -426,6 +431,15 @@ mod dev {
     #[no_mangle]
     pub unsafe extern "C" fn mwadc_is_armed(d: *mut Handle) -> c_int {
         guard(-1, || Ok(lock(handle(d)?).dev.armed().is_some() as c_int))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn mwadc_temperature(d: *mut Handle, celsius: *mut f64) -> c_int {
+        guard(-1, || {
+            let t = handle(d)?.ch.temperature()?;
+            *celsius.as_mut().ok_or_else(|| anyhow!("celsius is NULL"))? = t;
+            Ok(0)
+        })
     }
 
     #[no_mangle]
@@ -581,6 +595,10 @@ mod dev {
     }
     #[no_mangle]
     pub extern "C" fn mwadc_close(_: *mut Handle) {}
+    #[no_mangle]
+    pub extern "C" fn mwadc_temperature(_: *mut Handle, _: *mut f64) -> c_int {
+        unsupported(-1)
+    }
 }
 
 #[cfg(test)]

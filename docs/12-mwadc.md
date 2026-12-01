@@ -63,7 +63,8 @@ Dual DVI (no line-in), are refused once the card is open.
 
 **Status line** (stderr, redrawn twice a second): captured time (of `--stop-after`), bytes written to all files,
 frames lost at the card and at the drive (and audio blocks, if any), and free space and time left on the drive that
-fills first (its free space divided by the data rate of the files on it). Below 256 MB free, mwadc stops.
+fills first (its free space divided by the data rate of the files on it), and the FPGA core temperature (`FPGA 80 C`,
+from the SDK's `MWGetTemperature`; about 78–81 °C idle). Below 256 MB free, mwadc stops.
 
 **Losses** are reported as they happen, each saying where it came from:
 
@@ -105,7 +106,7 @@ Nothing lost in any of them.
 mwadc-utils list                             cards: device number, product, revision, serial, firmware
 mwadc-utils --device 0 probe [--out DIR]     read-only survey: SDK state, ADV7842 map addresses and key registers,
                                              map dumps to DIR (default .), BAR0 basics
-mwadc-utils --device 0 status [--watch 0.5]  signal state, CP map address, clamp bit, capture control word
+mwadc-utils --device 0 status [--watch 0.5]  signal state, CP map address, clamp bit, capture control word, FPGA °C
 mwadc-utils --device 0 reset                 restore the card after an interrupted capture (input, scan, EDID from
                                              the state file when it applies)
 mwadc-utils --device 0 i2c read|write|dump … ADV7842 register access (i2c read cp 0xbf 4, i2c write io 0x30 0x88)
@@ -227,6 +228,8 @@ GUI keeps the card armed between captures, so it stays settled.
     and last block of a stream, `step_ppm` / `error` show the lock. Blocks only arrive while a stream runs (the last
     2 s are held for one that starts); audio that starts up to 2 s after the stream is padded with silence back to
     RF sample 0; each new stream restarts `position` at 0. A block's sample count varies (≈ 192).
+- **Temperature** (API 9): `mwadc_temperature(dev, &celsius)`, the FPGA core temperature (0.1 °C steps), any time
+  the device is open and from any thread; it does not wait for an arm in progress.
 - `ffi/tests/c_smoke.c` exercises all of it on the card, loading the DLL the way the GUI does (audio from before
   arming until after the stream stops, then RF-locked audio over a second stream: it must hold exactly
   RF samples × 48000 / rate samples from position 0).
@@ -250,6 +253,9 @@ found, and the device is simply not listed without the DLL or a card.
   exits.
 - **Toolbar:** the toolbar's MISRC/HSDAOH mode button reads "Mode: Magewell" and is greyed out. That toggle is the
   hsdaoh channel swap and backend choice, which do not apply here.
+- **Status bar:** `FPGA: 80°C` while the card is open (from the first capture until another device is chosen or the
+  GUI exits), read once a second; yellow from 85 °C (commercial-grade Artix-7 junction limit), red from 100 °C. It is
+  the first readout to go when the bar is too narrow.
 - **Automation:** every row has a `mwadc_*` settings key (`--config`).
 - **Dual DVI:** each channel is listed as a card of its own ("Pro Capture Dual DVI Ch 1 (board N)" for the second),
   with its own settings (device serial suffixed `_CH1`). It has no line-in: the audio path stays silent.
@@ -260,7 +266,7 @@ Settings → **Magewell ADC** (each row shows a one-line description under its n
 |---|---|---|---|---|
 | Inputs | Channel A | CVBS (ADC0, ADC1), Component Y (ADC0, ADC1, ADC2), Component Pb (ADC2), Component Pr (ADC1, ADC2), S-video Y (ADC0), S-video C (ADC2), by jack then ADC | Jack and ADC for channel A. ADC0 is the 10-bit channel; ADC1/ADC2 carry 9 bits (doc 14 §1). | `mwadc_input_a` |
 | | Channel B | as A, on another ADC and another jack (inputs clashing with A are greyed out), or Off | Second channel (3-channel capture: mwadc CLI). Off with A on ADC0 allows rates above 100 MSPS. | `mwadc_input_b` |
-| | Sample rate | 20, 28.6, 35.8, 40, 50, 64, 80, 100 MSPS at 10 bits; 80, 100, 120 MSPS at 8 bits (two channels); 120, 140, 160 (one channel) | Each entry reads `<rate> <bits>`, plus `(<nn>% B/W)` when it needs 75 % or more of the card's PCIe link for the current inputs (`mwadc_link_load`). Two channels: up to 100 MSPS at 10 bits (RG10), 120 MSPS at 8 bits (RGB24), doc 11 §4; the 8-bit entries are hidden with one channel on ADC0, which is Y16 at every rate, up to 160 MSPS. The help text warns that values close to saturating the link may be less reliable. | `mwadc_rate_hz`, `mwadc_bits` (10/8) |
+| | Sample rate | 20, 28.6, 35.8, 40, 50, 64, 80, 100 MSPS at 10 bits; 80, 100, 120 MSPS at 8 bits (two channels); 120, 140, 160 (one channel) | Each entry reads `<rate> <bits>`, plus `(<nn>% PCIe b/w)` when it needs 75 % or more of the card's PCIe link for the current inputs (`mwadc_link_load`). Two channels: up to 100 MSPS at 10 bits (RG10), 120 MSPS at 8 bits (RGB24), doc 11 §4; the 8-bit entries are hidden with one channel on ADC0, which is Y16 at every rate, up to 160 MSPS. The help text warns that values close to saturating the link may be less reliable. | `mwadc_rate_hz`, `mwadc_bits` (10/8) |
 | Analog front end | Low-pass | Off, 10, 16, 27, 41, 59, 91, 145 MHz | The ADCs' analog low-pass, shared by all ADCs. | `mwadc_aa_mhz` |
 | | Input offset | +120, +60, 0, −60 | Analog DC shift before the ADCs (AFE 0x11[1:0]), shared; +120 (default) puts an idle input near mid-scale. | `mwadc_input_offset` |
 | Levels | Analog gain | 0–31 | AFE 0x0C, shared: 31 = most sensitive (default), 0 ≈ 1.9× input range with more noise (doc 14 §3). | `mwadc_afe_gain` |
