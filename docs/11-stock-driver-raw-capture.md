@@ -201,6 +201,63 @@ at once: each returns within ~1 ms and the driver runs them back to back. What w
 
   A real gain only near the PCIe limit (RG10 at 100 MSPS), for considerably more, and more delicate, code.
 
+**Driver-tracked queue (`MWCAP_VIDEO_FRAME_ID_NEXT_BUFFERED`, tried 2026-12-01): unusable while armed.** The special
+frame IDs (−1 newest buffered, −2 newest buffering, −3 next buffered, −4 next buffering) are resolved by the
+driver's worker thread when it starts the request (`_GetCaptureFrameID`): for −3 it waits in the kernel until a frame
+newer than the last one it served for this stream is complete, then reads the newest one, and reports the slot in the
+completion's `iFrame`. Queued −3 requests would therefore ask for frames that do not exist yet, which would extend the
+stall budget by the queue depth, without any slot prediction. But for every special ID `_vpp_begin_get_frame`
+substitutes the driver's placeholder image unless the signal state is LOCKED, and armed the state is always LOCKING:
+LOCKED needs ADV7842 IO 0x42[2] (`CP_LOCK_RAW`), and in forced free-run the CP locks to no sync (IO 0x42 = 0x88:
+unlocked, bit 3 set). Measured (`core/examples/fmtprobe.rs`, mode `nextq`, 80 MSPS RG10): queued −3 requests complete
+in order, one per frame, with `iFrame` = consecutive slots (243 frames in 12 s, none lost, slot steps and timestamps
+agree); the data is the same constant image on every read (e.g. first word 0xFFCFF3FC), not the slot's contents
+(explicit read of the same slot: 0xDC2749EC…). The IO map cannot move (doc 07 §3), so LOCKED cannot be faked the way
+STDI is.
+
+**Overflow handling (2026-12-01, in `core/src/win/stream.rs`).** A simpler queue (request context as ID, the slot's
+frame start recorded when the request is issued) brought **nothing at depth 2–4**: while behind, frames arrive every
+39.5 ms at 100 MSPS RG10 (period 40.55 ms) at every depth. With the MMCSS-boosted DMA thread the card already reads
+back to back without a queue; the transfer itself is the limit, and a queued read shrinks the window of slots that can
+still be read whole (depth 2 lost 16 frames where depth 1 was clean). The queue was removed. What the earlier patch
+gained came from how it handled an overflowing framestore; two simple rules in the one-request loop give most of it:
+
+1. The backlog is counted from timestamps (newest frame start − start of the last frame requested), not from slot
+   numbers, which wrap: a reader 8+ frames behind looked caught up and lost a whole framestore (8 frames) at once.
+2. Only the newest `slots − 2` frames are requested; older ones are skipped. A frame k slots older than the newest
+   starts being rewritten at the earliest (slots − 1 − k) periods from now, and a read takes up to a period, so the
+   older ones would come back torn and waste a whole read on a lost frame.
+
+Which frame a read returned, and whether it is whole: the slot's frame start is read just before the request and
+again after the completion. The card's frame start of a slot changes as soon as it begins rewriting it (`fmtprobe …
+startcheck`: in 3000 samples the slot being written always carried a newer frame start than the newest complete one),
+so equal values mean the buffer holds exactly that frame. Further guards: frames are delivered only with a frame start
+later than the previous one (never twice or out of order); a request's completion is accepted only with its own
+context (unique per stream, so a record left over from an earlier stream is ignored); the slot being written is never
+requested; a buffer whose request did not complete is leaked, never reused. Right after a frame completes the driver
+briefly reports that slot as both "buffered" and "buffering" (`MWGetVideoBufferInfo`); the reader, woken by the
+frame notification, sees this often, so "being written" means buffering ≠ buffered.
+
+Result (20 s, injected DMA-thread stalls, `fmtprobe … core 20 <stall ms> <every>`; its sink checks independently
+that sequence numbers and frame starts increase and that the reported gaps match the timestamps: 0 violations in all
+runs):
+
+| Rate, format | Stall, every | New | Old loop | Old queued patch |
+|---|---|---|---|---|
+| 80 MSPS RG10 | 300 ms / 50 frames | clean | clean | clean |
+| 100 MSPS RG10 | 200 ms / 100 | 9 lost | 16 | clean |
+| 100 MSPS RG10 | 300 ms / 100 | 17 | 32 | 10 |
+| 100 MSPS RG10 | 250 ms / 50 | 41 | 56 (20 torn) | – |
+| 100 MSPS Y16 | 250 ms / 30 | clean | – | clean |
+| 160 MSPS Y16 | 140 ms / 30 | 69 | 208 (20 torn) | 22 |
+
+No torn frames in any new run; without stalls 20 s at 100 MSPS RG10 and 160 MSPS Y16 are clean, and the CLI captured
+10 s at 100 MSPS (two inputs) with nothing lost. The stall budget is unchanged (~7 periods); what improves is the
+loss when it is exceeded (1–3 frames instead of 8) and that nothing torn is delivered. Residual risk: the driver sets
+a slot's frame start in its interrupt handler, so for the interrupt latency after the card begins rewriting a slot the old value
+still shows; a torn read could go unnoticed only if that rewrite began before the read ended, which rule 2 rules out
+unless a read takes longer than a frame period plus the rest of the current one.
+
 Line rates of 19.5–91 kHz were used; the CP's HS range is assumed to be 10–110 kHz. 2048 lines is the most the fake
 STDI can report (11 bits), 2048 samples per line the most the lib accepts for a gapless window (cx = cxTotal ≤ 2048).
 A 2048 × 2048 RG10 frame is 16.8 MB; 8 slots fit easily in the 256 MB on-board memory.

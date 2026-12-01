@@ -4,6 +4,13 @@
 //!       reads one framestore slot in the arm format, then the same slot in each FOURCC, and compares
 //!   fmtprobe <device> <rate MSPS> <arm> stream <FOURCC> <bytes/px> <seconds> [stall_ms every_frames]
 //!       reads every slot like core's Stream (no sink), optionally sleeping stall_ms every N frames
+//!   fmtprobe <device> <rate MSPS> <arm> nextq <seconds> <depth> [stall_ms every_completions]
+//!       queued NEXT_BUFFERED (-3) requests; first checks a -3 read against an explicit read of the same
+//!       slot (armed, the driver substitutes its placeholder image: docs/11 §4)
+//!   fmtprobe <device> <rate MSPS> <arm> core <seconds> [stall_ms every_frames]
+//!       core's Stream with a null sink that checks frame order and gaps; optional injected stalls
+//!   fmtprobe <device> <rate MSPS> <arm> startcheck
+//!       when a slot's frame start changes relative to the card writing it
 #![cfg(windows)]
 
 use std::ptr::null;
@@ -385,6 +392,216 @@ fn main() -> Result<()> {
                     }
                     println!("r={r} events {evs}, {} records: {}", recs.len(), recs.join(" | "));
                 }
+            }
+            "nextq" => {
+                // Queued MWCAP_VIDEO_FRAME_ID_NEXT_BUFFERED (-3) requests: the driver picks the slot when it
+                // starts each request (docs/11 §4). args: <seconds> <depth> [stall_ms every_completions]
+                let secs: f64 = args[5].parse()?;
+                let depth: usize = args[6].parse()?;
+                let stall_ms: u64 = args.get(7).map(|s| s.parse()).transpose()?.unwrap_or(0);
+                let every: u64 = args.get(8).map(|s| s.parse()).transpose()?.unwrap_or(0);
+                let size = armed.geometry.frame_bytes;
+                let stride = armed.geometry.stride;
+                let fcc = arm_fmt.fourcc();
+                let sig = ch.signal()?;
+                println!("signal state {} ({}x{})", sdk::state_name(sig.state), { sig.cx }, { sig.cy });
+                let cmax = ch.buffer_info()?.max_frames.max(1);
+                let mut bufs: Vec<Buf> = (0..depth + 1).map(|_| Buf::new(size)).collect();
+                for b in bufs.iter_mut() {
+                    if unsafe { (a.MWPinVideoBuffer)(ch.h, b.ptr(), size as u32) } != 0 {
+                        println!("pin failed");
+                    }
+                }
+                let submit = |id: i32, b: &mut Buf, ctx: u64| unsafe {
+                    (a.MWCaptureVideoFrameToVirtualAddressEx)(
+                        ch.h, id, b.ptr(), size as u32, stride as u32, 0, ctx, fcc, cx as i32, cy as i32, 0, 0, 0, null(), 0, 100, 0, 100, 0, 0, 0,
+                        null(), null(), 0, 0, color, sdk::QUANT_FULL, sdk::SAT_UNKNOWN,
+                    )
+                };
+                // Wait for the completion record of `ctx`, returning its slot.
+                let wait_done = |ctx: u64| -> Result<i32> {
+                    let t = Instant::now();
+                    loop {
+                        let st = ch.capture_status()?;
+                        if st.frame_completed != 0 && { st.context } == ctx {
+                            return Ok(st.i_frame);
+                        }
+                        if t.elapsed() > Duration::from_secs(2) {
+                            bail!("request {ctx} did not complete");
+                        }
+                        ev.wait(50);
+                    }
+                };
+                // 1. A -3 read is the real slot, not a placeholder image: compare with an explicit read.
+                let mut prev3: Option<Vec<u8>> = None;
+                for _ in 0..3 {
+                    let (b0, rest) = bufs.split_at_mut(1);
+                    check(submit(-3, &mut b0[0], 1), "capture -3")?;
+                    let slot = wait_done(1)?;
+                    check(submit(slot, &mut rest[0], 2), "capture slot")?;
+                    let s2 = wait_done(2)?;
+                    let same = b0[0].slice(size) == rest[0].slice(size);
+                    let nz = b0[0].slice(size).iter().filter(|&&x| x != 0).count();
+                    let same_prev = prev3.as_deref() == Some(b0[0].slice(size));
+                    let w = |b: &[u8], i: usize| u32::from_le_bytes([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
+                    let s = b0[0].slice(size);
+                    println!(
+                        "-3 gave slot {slot}; explicit read of it (iFrame {s2}): identical {same}, {:.0}% nonzero bytes; same as previous -3 read {same_prev}; -3 words {:08x} {:08x} {:08x}, explicit {:08x} {:08x} {:08x}",
+                        nz as f64 * 100.0 / size as f64,
+                        w(s, 0), w(s, size / 12), w(s, size / 6 + 1001),
+                        w(rest[0].slice(size), 0), w(rest[0].slice(size), size / 12), w(rest[0].slice(size), size / 6 + 1001)
+                    );
+                    prev3 = Some(s.to_vec());
+                }
+                // 2. Stream with `depth` -3 requests in flight.
+                for (i, b) in bufs.iter_mut().take(depth).enumerate() {
+                    check(submit(-3, b, i as u64 + 1), "capture -3")?;
+                }
+                let t = Instant::now();
+                let (mut n, mut gap_slots, mut gap_ts, mut mismatch, mut wraps) = (0u64, 0u64, 0u64, 0u64, 0u64);
+                let (mut prev_slot, mut prev_start) = (None::<i32>, None::<i64>);
+                let mut max_batch = 0;
+                let mut last_done = Instant::now();
+                let mut events = Vec::new();
+                let mut stalls = 0u64;
+                while t.elapsed().as_secs_f64() < secs {
+                    if every > 0 && stall_ms > 0 && n >= (stalls + 1) * every {
+                        stalls += 1;
+                        std::thread::sleep(Duration::from_millis(stall_ms));
+                    }
+                    ev.wait(100);
+                    let mut batch = 0;
+                    loop {
+                        let st = ch.capture_status()?;
+                        let ctx = { st.context };
+                        if ctx == 0 || st.frame_completed == 0 {
+                            break;
+                        }
+                        batch += 1;
+                        let slot = st.i_frame;
+                        let start = { ch.frame_info(slot as u8)?.field_start_times }[0];
+                        if let (Some(ps), Some(pt)) = (prev_slot, prev_start) {
+                            let ds = ((slot - ps).rem_euclid(cmax as i32) as u64 + cmax as u64 - 1) % cmax as u64;
+                            let dt = ((((start - pt) as f64) / period).round() as i64 - 1).max(0) as u64;
+                            if (slot - ps).rem_euclid(cmax as i32) == 0 {
+                                wraps += 1;
+                            }
+                            gap_slots += ds;
+                            gap_ts += dt;
+                            if ds != dt % cmax as u64 {
+                                mismatch += 1;
+                            }
+                            if ds > 0 || dt > 0 {
+                                events.push(format!("[{:.2}s f{n}: slots {ds} ts {dt} lost, batch {batch}]", t.elapsed().as_secs_f64()));
+                            }
+                        }
+                        prev_slot = Some(slot);
+                        prev_start = Some(start);
+                        n += 1;
+                        check(submit(-3, &mut bufs[ctx as usize - 1], ctx), "capture -3")?;
+                        last_done = Instant::now();
+                    }
+                    max_batch = max_batch.max(batch);
+                    if last_done.elapsed() > Duration::from_secs(2) {
+                        bail!("no completion for 2 s");
+                    }
+                }
+                let el = t.elapsed().as_secs_f64();
+                println!(
+                    "depth {depth}, stall {stall_ms} ms every {every}: {n} frames in {el:.1} s ({:.0} expected), lost by slots {gap_slots}, by timestamps {gap_ts}, mismatches {mismatch}, 0-step slots {wraps}, max {max_batch} completions per wake",
+                    el * 1e7 / period
+                );
+                if !events.is_empty() {
+                    println!("  {}", events.iter().take(20).cloned().collect::<Vec<_>>().join(" "));
+                }
+                unsafe { (a.MWStopVideoCapture)(ch.h) };
+                std::thread::sleep(Duration::from_millis(500));
+                let mut left = 0;
+                while { ch.capture_status()?.context } != 0 && left < 100 {
+                    left += 1;
+                }
+                println!("after stop: {left} status record(s) left");
+                for b in bufs.iter_mut() {
+                    unsafe { (a.MWUnpinVideoBuffer)(ch.h, b.ptr()) };
+                }
+            }
+            "startcheck" => {
+                // When does a slot's frame start change: when the card begins rewriting it, or when it
+                // finished? Sample the slot being written against the newest complete one.
+                let t = Instant::now();
+                let (mut n, mut newer, mut older, mut zero, mut same) = (0u64, 0u64, 0u64, 0u64, 0u64);
+                while t.elapsed() < Duration::from_secs(3) {
+                    let bi = ch.buffer_info()?;
+                    let w = bi.newest_buffering;
+                    let b = bi.newest_buffered;
+                    if w == b {
+                        same += 1;
+                        std::thread::sleep(Duration::from_micros(700));
+                        continue;
+                    }
+                    let sw = { ch.frame_info(w)?.field_start_times }[0];
+                    let sb = { ch.frame_info(b)?.field_start_times }[0];
+                    let bi2 = ch.buffer_info()?;
+                    if bi2.newest_buffering != w || bi2.newest_buffered != b {
+                        continue; // changed while sampling
+                    }
+                    n += 1;
+                    if sw > sb {
+                        newer += 1;
+                    } else if sw == 0 {
+                        zero += 1;
+                    } else {
+                        older += 1;
+                    }
+                    std::thread::sleep(Duration::from_micros(700));
+                }
+                println!("{n} samples of the slot being written: frame start newer than the newest complete frame {newer}, older {older}, zero {zero}; samples with buffering == buffered: {same}");
+            }
+            "core" => {
+                // core's Stream (null sink): <seconds> [stall_ms every_frames]
+                let secs: f64 = args[5].parse()?;
+                let stall_ms: u64 = args.get(6).map(|s| s.parse()).transpose()?.unwrap_or(0);
+                let every: u64 = args.get(7).map(|s| s.parse()).transpose()?.unwrap_or(0);
+                unsafe { (a.MWStopVideoCapture)(ch.h) };
+                let opts = mwadc_core::win::StreamOptions {
+                    frames: Some((secs * 1e7 / period) as u64),
+                    test_stall: (stall_ms > 0 && every > 0).then(|| (Duration::from_millis(stall_ms), every)),
+                    ..Default::default()
+                };
+                // Arrival intervals at the sink: while the reader is behind they are its service time.
+                let iv = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+                let iv2 = iv.clone();
+                let mut last: Option<Instant> = None;
+                // Independent order check: seq and frame start strictly increasing, gaps as the timestamps say.
+                let bad = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let bad2 = bad.clone();
+                let mut prev: Option<(u64, i64)> = None;
+                let sink = move |f: &mwadc_core::win::FrameRef| -> Result<()> {
+                    if let Some((ps, pt)) = prev {
+                        let dt = f.start_100ns - pt;
+                        let gap = (dt as f64 / period).round() as i64 - 1;
+                        if f.seq != ps + 1 || dt <= 0 || gap != f.gap_frames as i64 {
+                            bad2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            println!("ORDER? seq {} after {ps}, dt {dt}, gap {} reported {}", f.seq, gap, f.gap_frames);
+                        }
+                    }
+                    prev = Some((f.seq, f.start_100ns));
+                    let now = Instant::now();
+                    if let Some(l) = last {
+                        iv2.lock().unwrap().push((now - l).as_micros() as u32);
+                    }
+                    last = Some(now);
+                    Ok(())
+                };
+                let s = dev.stream(Box::new(sink), opts)?.wait()?;
+                let mut v = iv.lock().unwrap().clone();
+                v.sort_unstable();
+                let p = |q: f64| v.get(((v.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(0) as f64 / 1e3;
+                println!(
+                    "core stall {stall_ms} ms every {every}: order violations {}, captured {}, lost {}, torn {}, max behind {}, {:.1} s; period {:.2} ms, sink interval ms p1 {:.2} p5 {:.2} p50 {:.2}",
+                    bad.load(std::sync::atomic::Ordering::Relaxed), s.captured, s.gaps, s.torn, s.max_behind, s.seconds, period / 1e4, p(0.01), p(0.05), p(0.5)
+                );
+                check(unsafe { (a.MWStartVideoCapture)(ch.h, ev.0) }, "MWStartVideoCapture")?;
             }
             _ => bail!("mode?"),
         }
