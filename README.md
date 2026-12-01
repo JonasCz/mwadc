@@ -121,6 +121,19 @@ committed in MISRC-GUI. If a file there was changed since the last copy (an upst
 script copies nothing, shows the diff and stops: bring the change in here first, or pass `-Force` to overwrite it.
 `-MisrcGui <path>`, `-SkipCli`, `-SkipSync`, `-SkipGui` adjust it (see the script header).
 
+Working on the GUI side:
+
+- Upstream rules (`misrc_gui/dev/*.md` in MISRC-GUI): UI changes need the maintainer's sign-off, no new build
+  dependencies, the README is left alone, and every UI control needs a `--config` key or CLI flag.
+- The GUI's own settings fields (`mwadc_rate_hz`, `mwadc_bits`, …) live in MISRC-GUI's `core/gui_app.h` and
+  `core/gui_settings.c` and are edited there directly (not mirrored from here).
+- MSYS2 UCRT64 needs meson, fftw, flac, soxr, opus and openh264; the other dependencies go to `.deps/install`.
+  With gcc 16, hsdaoh needs `-DCMAKE_C_FLAGS="-mpclmul -msse4.1"`.
+- The relink fails while `misrc_gui.exe` runs from `.deps/build-gui` (exe and DLL locked): close it first.
+- Unattended test, from `.deps/build-gui`: `misrc_gui.exe --config cfg.json --select-device "board 0" --auto-record 3`
+  (the config needs a valid `output_path`). Decode the 40 MSPS FLACs with ffmpeg; Python's soundfile cannot read them.
+- Repository files use LF line endings; Python text-mode writes on Windows turn them into CRLF.
+
 ## Documentation (`docs/`)
 
 | # | File | Contents |

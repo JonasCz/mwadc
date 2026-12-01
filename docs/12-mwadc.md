@@ -254,7 +254,7 @@ found, and the device is simply not listed without the DLL or a card.
 - **Toolbar:** the toolbar's MISRC/HSDAOH mode button reads "Mode: Magewell" and is greyed out. That toggle is the
   hsdaoh channel swap and backend choice, which do not apply here.
 - **Status bar:** `FPGA: 80°C` while the card is open (from the first capture until another device is chosen or the
-  GUI exits), read once a second; yellow from 85 °C (commercial-grade Artix-7 junction limit), red from 100 °C. It is
+  GUI exits), read once a second; yellow from 90 °C, red from 100 °C (Magewell: up to 100 °C is normal). It is
   the first readout to go when the bar is too narrow.
 - **Automation:** every row has a `mwadc_*` settings key (`--config`).
 - **Dual DVI:** each channel is listed as a card of its own ("Pro Capture Dual DVI Ch 1 (board N)" for the second),

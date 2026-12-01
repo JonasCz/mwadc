@@ -136,6 +136,16 @@ before the gain, UG-214 §10.2) are used:
 - The ADC's own white noise floor is unchanged, because it is added after the filter.
 - Writes: 0x05 enables, 0x06[5] = HIGH_BW[1], 0x07[7] = HIGH_BW[0], 0x07[6:5] = PROG_BW. Keep 0x07[4:0] = 0x1F.
 
+Idle-input spurs (measured 2026-12-01, both Pro Capture HDMI cards, all ADCs):
+
+- A comb at exactly 5 MHz / 11 = 454.545 kHz (2.2 µs), locked to the card clock, strongest at harmonics 11–14
+  (5–6.4 MHz) and 23–26 (10.5–11.8 MHz), only ≈ 0.07 LSB RMS. 5 MHz = PAL line rate × 320.
+- A free-running regulator line near 531/536 kHz that differs per card.
+- With the low-pass on (any corner, 10 or 145 MHz) the spurs are ≈ 15 dB louder and the noise floor is unchanged,
+  and their aliases from 57–62 MHz survive a 10 MHz corner: they enter at or after the filter stage. Low-pass off
+  gives the cleanest idle spectrum.
+- Removing the comb in software was judged not worth it.
+
 There is no hardware high-pass beyond the AC coupling. With the clamp off, 20 Hz is −0.7 dB, probably from the
 Focusrite. With the clamp on, the clamp acts as a nonlinear DC restore:
 
