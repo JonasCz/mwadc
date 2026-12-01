@@ -97,8 +97,11 @@ EDID RAM is what the HDMI port serves to a source over DDC, so these writes corr
 extension block. Re-selecting the input does **not** rewrite the EDID: measured 2026-11-29 on a card with earlier
 captures, the EDID before and after a capture by a build without the EDID restore was identical and already carried
 capture values in the touched bytes (e.g. 0xC3 = 0x39, the lib's graphics coast value; the extension block checksum
-is wrong). Presumably only the driver's start-up (reboot) reloads a clean EDID into RAM that an older mwadc has
-touched; mwadc saves and restores whatever it finds at arm time.
+is wrong). A reboot reloads a clean EDID (checked 2026-12-01: both cards valid, byte-identical, after a reboot and
+captures with the restoring build). The original values of the touched bytes on the Pro Capture HDMI: 0x8F–0x91 =
+1F 20 21 (SVDs 31–33), 0xAB/0xAC = 01 41 (HDMI VSDB), 0xB1 = 80, 0xB3–0xB5 = 71 38 2D, 0xB8/0xB9 = 2C 45 (the
+1080p DTD), 0xC3 = 0xC8 = 00. mwadc saves and restores whatever it finds at arm time, so an EDID an older mwadc
+corrupted stays corrupted until the next reboot.
 
 **Crash recovery.** Before step 1, `arm` saves the original input, input scan and EDID RAM to a state file,
 `%APPDATA%\mwadc\state-<serial>-ch<channel>.json` (written via a temp

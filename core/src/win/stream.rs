@@ -610,6 +610,7 @@ fn dma_run(
     let mut dropped = 0u32;
     let mut stalls = 0u64;
     let mut idle = true;
+    let mut state_changes = 0u32;
 
     while sum.captured + sum.gaps < limit && !opts.stop.load(Ordering::Relaxed) {
         if let Some((d, every)) = opts.test_stall {
@@ -631,7 +632,19 @@ fn dma_run(
             last_tick = Instant::now();
             let st = ch.signal().map(|s| s.state).unwrap_or(-1);
             if st != last_state {
-                say!("  [{:7.3}s] signal state {} -> {}", t_start.elapsed().as_secs_f64(), sdk::state_name(last_state), sdk::state_name(st));
+                // Armed, the driver's state stays LOCKING; a change means the driver reacted to
+                // something (e.g. the real CP's lock bit, IO 0x42[2]) and may restart the input
+                // writer. Shown (capped) so a stall that follows can be traced to it.
+                state_changes += 1;
+                if state_changes <= STATE_CHANGES_SHOWN {
+                    warn!(
+                        "driver signal state {} -> {} at {:.1} s of the stream{}",
+                        sdk::state_name(last_state),
+                        sdk::state_name(st),
+                        t_start.elapsed().as_secs_f64(),
+                        if state_changes == STATE_CHANGES_SHOWN { " (further changes not shown)" } else { "" }
+                    );
+                }
                 last_state = st;
             }
         }
@@ -650,11 +663,30 @@ fn dma_run(
         idle = waiting == 0;
         if idle {
             if last_new.elapsed() > opts.stall {
-                warn!("  no new frame for {:.1}s: stopping (FPGA input writer not running?)", opts.stall.as_secs_f64());
+                let sig = ch.signal().map(|s| super::device::describe_signal(&s)).unwrap_or_else(|e| format!("unknown ({e:#})"));
+                warn!(
+                    "no new frame for {:.1}s at {:.1} s of the stream: stopping (FPGA input writer not running?); driver signal: {sig}",
+                    opts.stall.as_secs_f64(),
+                    t_start.elapsed().as_secs_f64()
+                );
                 sum.stalled = true;
                 break;
             }
             continue;
+        }
+        let pause = last_new.elapsed();
+        if pause >= Duration::from_secs(1) {
+            warn!(
+                "no new frame for {:.1} s (at {:.1} s of the stream), then frames resumed; skipped frames are counted from the timestamps",
+                pause.as_secs_f64(),
+                t_start.elapsed().as_secs_f64()
+            );
+            // The driver may have restarted the input with another timing: then the frames no
+            // longer hold the whole CP line and capturing on would silently record the wrong window.
+            let s = ch.signal()?;
+            if ({ s.x }, { s.y }, { s.cx } as usize, { s.cy } as usize) != (0, 0, geo.cx, geo.cy) {
+                bail!("after the pause the driver's window is {}x{} at ({},{}), not {}x{} at (0,0): stopping", { s.cx }, { s.cy }, { s.x }, { s.y }, geo.cx, geo.cy);
+            }
         }
         last_new = Instant::now();
         sum.max_behind = sum.max_behind.max(waiting);
@@ -782,6 +814,9 @@ fn dma_run(
     sum.period_100ns = median(&dts);
     Ok(sum)
 }
+
+/// Driver signal-state changes reported per stream (the rest are counted silently).
+const STATE_CHANGES_SHOWN: u32 = 10;
 
 /// Longest start-up settling before frames are delivered regardless (losses are then reported).
 const SETTLE_MAX: Duration = Duration::from_secs(5);

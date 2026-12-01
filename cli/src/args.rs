@@ -90,6 +90,10 @@ pub struct CaptureArgs {
     /// Seconds to wait after setting the card up before recording (inputs drift for 1-2 minutes after a change)
     #[arg(long, value_name = "SECONDS", default_value_t = 0.0)]
     pub settle: f64,
+    /// Give up when the card delivers no new frame for this many seconds. A shorter pause is survived:
+    /// the frames it skipped are filled with the centre code and reported as lost at the card
+    #[arg(long, value_name = "SECONDS", default_value_t = 15.0)]
+    pub stall_timeout: f64,
     /// Clock of the audio files
     #[arg(long, value_enum, default_value_t = AudioClockArg::Rf)]
     pub audio_clock: AudioClockArg,
@@ -334,6 +338,9 @@ impl CaptureArgs {
             .with_context(|| format!("--input-offset must be one of {}, got {}", INPUT_OFFSETS.map(|r| r.to_string()).join(", "), self.input_offset))?;
         if !(self.settle >= 0.0 && self.settle.is_finite()) {
             bail!("--settle must be 0 or more seconds");
+        }
+        if !(self.stall_timeout >= 1.0 && self.stall_timeout <= 3600.0) {
+            bail!("--stall-timeout must be 1 to 3600 seconds");
         }
         let args = self.input_args()?;
         if args.is_empty() {

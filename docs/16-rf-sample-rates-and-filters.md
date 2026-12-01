@@ -155,5 +155,11 @@ Use one only to capture at a rate that is low for the band (VHS at 20 MSPS, DV a
     60 MHz. One filter that suits VHS, S-VHS and DV: the 46–75 MHz spurs of §3a drop by roughly 25–60 dB.
   - LPF-10MK: −1.8 dB at 10 MHz, −49 dB at 20 MHz, −65 dB at 30 MHz. Fits VHS only, since it cuts S-VHS sidebands
     and DV. Its −1.8 dB corner sits close to VHS's upper FM sidebands (8–9 MHz), so check its effect on the decode.
+- Not suitable: the BG7TBL "10 MHz" filter (sold for GPSDO references) is a band-pass, a 3-pole high-pass in front
+  of a 5-pole low-pass. Per reiding.com's sweep it gives −1.4 dB at 10 MHz, −27.6 dB at 20, −44.7 dB at 30 and
+  −55 dB at 40. Read off that plot, the low end falls to roughly −5 dB at 5 MHz, −12 dB at 3 MHz, about −30 dB at
+  1.4 MHz and below −50 dB under 1 MHz. That removes VHS's colour-under and Hi-Fi carriers and tilts the luma FM.
+- For VHS at 40 MSPS, a 10 MHz low-pass (such as LPF-10MK) also clears the 31–49 MHz fold zone. The VHS deck's
+  32 MHz spur (§3a) sits there, and a 30 MHz module barely touches it.
 - For the Magewell, a higher capture rate plus a software resampler (§5) costs nothing and is better. 64–80 MSPS on one
   or two channels is well within the card's PCIe link (doc 11 §4).
