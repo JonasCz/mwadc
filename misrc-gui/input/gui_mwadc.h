@@ -52,6 +52,9 @@ typedef struct {
 
 extern const mwadc_gui_input_t gui_mwadc_inputs[];
 extern const int gui_mwadc_input_count;
+// True when inputs i and j cannot run on the two channels together: the same ADC, or the same jack
+// (one jack on two ADCs would only record the same signal twice).
+bool gui_mwadc_inputs_clash(int i, int j);
 // True when input i exists on the selected card (the DVI card has VGA only, the HDMI card no VGA).
 bool gui_mwadc_input_on_card(const gui_app_t *app, int i);
 // CH A / CH B inputs as used on the selected card (B = -1: off); A falls back to the card's first

@@ -354,14 +354,19 @@ static int clamp_input(int i, unsigned card) {
     return (i >= 0 && i < gui_mwadc_input_count && (gui_mwadc_inputs[i].cards & card)) ? i : -1;
 }
 
-// Effective CH A / CH B input indexes on `card` (B = -1 when off, not on the card, or on the same
-// ADC as A; A falls back to the card's first input).
+bool gui_mwadc_inputs_clash(int i, int j) {
+    if (i < 0 || j < 0 || i >= gui_mwadc_input_count || j >= gui_mwadc_input_count) return false;
+    return gui_mwadc_inputs[i].adc == gui_mwadc_inputs[j].adc || strcmp(gui_mwadc_inputs[i].pin, gui_mwadc_inputs[j].pin) == 0;
+}
+
+// Effective CH A / CH B input indexes on `card` (B = -1 when off, not on the card, or clashing with
+// A: the same ADC or the same jack; A falls back to the card's first input).
 static void effective_inputs(unsigned card, const gui_settings_t *s, int *ia, int *ib) {
     *ia = clamp_input(s->mwadc_input_a, card);
     for (int i = 0; *ia < 0 && i < gui_mwadc_input_count; i++) *ia = clamp_input(i, card);
     if (*ia < 0) *ia = 0;
     *ib = clamp_input(s->mwadc_input_b, card);
-    if (*ib >= 0 && gui_mwadc_inputs[*ib].adc == gui_mwadc_inputs[*ia].adc) *ib = -1;
+    if (gui_mwadc_inputs_clash(*ia, *ib)) *ib = -1;
 }
 
 void gui_mwadc_effective_inputs(const gui_app_t *app, int *ia, int *ib) {

@@ -81,7 +81,8 @@ enum { MW_SL_AFE, MW_SL_OFF_A, MW_SL_GAIN_A, MW_SL_OFF_B, MW_SL_GAIN_B, MW_SL_CO
 // Menus: one gui_dropdown id, indexed by row.
 #define MW_DROPDOWN "Mwadc"
 #define MW_MENU_W 270.0f
-#define MW_RATE_MENU_W 380.0f // fits "120.000 MSPS  10-bit  117% B/W - B off, A on ADC0"
+#define MW_RATE_MENU_W 380.0f // fits "120.000 MSPS  10-bit  (117% B/W) - B off, A on ADC0"
+#define MW_LINK_SHOWN 75       // rate menu: show the link share from this many percent on
 #define MW_MENU_ROW_H 22.0f
 
 // A new input or rate re-locks the card, which it cannot do while streaming: the capture restarts.
@@ -263,12 +264,15 @@ static bool mw_menu_label(const gui_app_t *app, int row, int i, char *dst, size_
 {
     const int v = mw_menu_value(app, row, i);
     if (row == MW_ROW_RATE) {
-        // "<rate> <bits> <share of the card's PCIe link>": near 100% the card has little headroom to
-        // catch up after the system holds the capture up (mwadc docs/11 §4).
+        // "<rate> <bits>", plus "(<share of the card's PCIe link>)" from MW_LINK_SHOWN on: near 100%
+        // the card has little headroom to catch up after the system holds the capture up (mwadc
+        // docs/11 §4). Lower shares are left out, to keep the list short.
         const gui_mwadc_rate_option_t *o = &gui_mwadc_rate_options[v];
         const bool ok = gui_mwadc_rate_option_usable(app, v);
         const int pct = (int)(gui_mwadc_rate_option_link_load(app, v) * 100.0 + 0.5);
-        snprintf(dst, n, "%.3f MSPS  %d-bit  %d%% B/W%s", o->hz / 1e6, o->bits, pct, ok ? "" : " - B off, A on ADC0");
+        char bw[24] = "";
+        if (pct >= MW_LINK_SHOWN) snprintf(bw, sizeof(bw), "  (%d%% B/W)", pct);
+        snprintf(dst, n, "%.3f MSPS  %d-bit%s%s", o->hz / 1e6, o->bits, bw, ok ? "" : " - B off, A on ADC0");
         return ok;
     }
     if (row == MW_ROW_INOFF) {
@@ -287,7 +291,7 @@ static bool mw_menu_label(const gui_app_t *app, int row, int i, char *dst, size_
     int ia, ib;
     mw_inputs(app, &ia, &ib);
     const int other = row == MW_ROW_IN_A ? ib : ia;
-    const bool used = other >= 0 && gui_mwadc_inputs[other].adc == gui_mwadc_inputs[v].adc;
+    const bool used = gui_mwadc_inputs_clash(other, v); // same ADC or same jack as the other channel
     if (used) snprintf(dst, n, "%s - CH %c", gui_mwadc_inputs[v].label, row == MW_ROW_IN_A ? 'B' : 'A');
     else snprintf(dst, n, "%s", gui_mwadc_inputs[v].label);
     return !used;
