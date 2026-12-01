@@ -44,7 +44,7 @@ and puts the card back when it stops (`--stop-after`, Ctrl-C, or an error). `mwa
 | `--low-pass` | 0 | anti-alias filter corner in MHz on every ADC: 0 = off, or a hardware step 10 12 14 16 27 32 36 41 59 69 80 91 95 109 126 145 (doc 14 §4). Weak and adds a little noise: an external LPF is recommended instead (doc 16) |
 | `--analog-gain` | 31 | AFE 0x0C[4:0], shared: 31 = normal input range, 0 ≈ 1.9× wider (doc 14 §3) |
 | `--input-offset` | 120 | AFE 0x11[1:0], shared, in ADC codes: 120, 60, 0, −60 (doc 14) |
-| `--stop-after` | | `HH:MM:SS` captured (MarvinCapture's duration format), lost frames included; ends with the card frame that reaches it. Without it: until Ctrl-C |
+| `--stop-after` | | duration captured, as `HH:MM:SS` (MarvinCapture's format; minutes and seconds 0-59), units (`1h30m`, `1h2m3s`, `90m`, `80s`) or bare seconds (`80`), lost frames included; ends with the card frame that reaches it. Without it: until Ctrl-C |
 | `--settle` | 0 | seconds between setting the card up and recording (inputs drift with τ ≈ 28 s after a change) |
 | `--audio-clock` | rf | `rf`: audio locked to the RF sample clock (§9); `card`: the card's own clock |
 | `--overwrite` | | replace existing output files (otherwise refused) |
