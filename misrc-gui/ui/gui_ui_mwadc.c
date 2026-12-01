@@ -553,7 +553,8 @@ void gui_ui_mwadc_render_settings(gui_app_t *app)
 
         render_mwadc_group("ANALOG FRONT END");
         render_mwadc_dropdown_row(MW_ROW_AA, aa, open == MW_ROW_AA, false, "Low-pass",
-                                  "Analog low-pass before the ADCs, shared for all ADCs.");
+                                  "Analog low-pass before the ADCs, shared for all ADCs. Weak, and introduces a "
+                                  "small amount of noise: an external LPF is recommended instead.");
         render_mwadc_dropdown_row(MW_ROW_INOFF, inoff, open == MW_ROW_INOFF, false, "Input offset",
                                   "Analog DC shift before the ADCs, in ADC codes, shared for all ADCs. +120 (the "
                                   "default) puts an idle input near the middle of the ADC range; lower it if your "

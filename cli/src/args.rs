@@ -73,7 +73,8 @@ pub struct CaptureArgs {
     /// (Y16, read as fast as 8 bits would be)
     #[arg(long, value_name = "BITS", default_value_t = 10, value_parser = clap::value_parser!(u8).range(8..=10))]
     pub bit_depth: u8,
-    /// Anti-alias low-pass filter corner in MHz, on every ADC: 0 (off) or one of 10 12 14 16 27 32 36 41 59 69 80 91 95 109 126 145
+    /// Analog low-pass before the ADCs, shared for all ADCs, corner in MHz: 0 (off) or one of 10 12 14 16 27 32 36 41 59 69 80 91 95 109 126 145.
+    /// Weak, and introduces a small amount of noise: an external LPF is recommended instead. See docs/16
     #[arg(long, value_name = "MHZ", default_value_t = 0)]
     pub low_pass: u32,
     /// Analog gain shared by all ADCs, 0-31 (31 = normal input range, 0 = about 1.9x wider)
