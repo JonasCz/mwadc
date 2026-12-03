@@ -152,6 +152,21 @@ delivered (RF sample 0, and the start of the RF-locked audio). If that has not h
 and reports the losses. Skipped frames are measured against the nominal frame period (samples per frame / rate), so
 a skip on the first frames is caught too, and `--stop-after` counts them: a lossy capture is as long as a clean one.
 
+**Stalls.** A stall is when the card writes no new frame for the stall timeout: `--stall-timeout`, 3 s by default,
+and 3 s in the C API. The stream then stops, and before anything puts the card back it logs its state as warning
+lines starting `stall:` (`core/src/win/diag.rs`, docs/09 Q14). `mwadc` prints them to stderr with its other messages;
+MISRC-GUI gets them through the log callback (`[MWADC] !` lines).
+
+The dump shows:
+- the driver's signal state and the FPGA temperature;
+- two looks at the framestore 200 ms apart, to tell whether the card has really stopped;
+- the ADV7842 map addresses: back at their defaults means the chip was reset or re-initialised;
+- IO 0x42/0x43/0x84, PLL_DIV, and the real CP's free-run bits and STDI;
+- every register written at arm that no longer holds its value, the fake STDI bytes included;
+- the FPGA capture control word, PCIe link status and sync meter.
+
+Driver notifications other than "frame buffered" (signal or input changes) are shown as they happen too, up to 10.
+
 ## 3. What a capture writes to the card
 
 Recipe on the real CP (all volatile; undone by the restore and the input re-select):

@@ -92,8 +92,9 @@ pub struct CaptureArgs {
     #[arg(long, value_name = "SECONDS", default_value_t = 0.0)]
     pub settle: f64,
     /// Give up when the card delivers no new frame for this many seconds. A shorter pause is survived:
-    /// the frames it skipped are filled with the centre code and reported as lost at the card
-    #[arg(long, value_name = "SECONDS", default_value_t = 15.0)]
+    /// the frames it skipped are filled with the centre code and reported as lost at the card. At a
+    /// stall the card's state is printed (docs/09 Q14)
+    #[arg(long, value_name = "SECONDS", default_value_t = 3.0)]
     pub stall_timeout: f64,
     /// Clock of the audio files
     #[arg(long, value_enum, default_value_t = AudioClockArg::Rf)]

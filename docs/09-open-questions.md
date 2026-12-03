@@ -17,6 +17,7 @@ What is still unknown, ordered by how much it can change the plan. Established r
 | Q8 | Can ADV7842 HPA_A/B (or INT via `MPU_STIM_INTRQ`) be driven over I2C, and is HPA wired to the HDMI connector's HPD pin? | A software-controlled switch, if the bias network ever needs one | toggle the bits, measure HDMI pin 19 |
 | Q9 | Can the clamp-off settling (1–2 min after each run, doc 13 §3) be avoided, e.g. by leaving the clamp off between runs or a VBI-timed re-centring pulse? | Usable data from the start of a capture | capture with the clamp already off for minutes; prototype the pulse timing of doc 13 §6 |
 | Q10 | Gain needed for VCR RF taps vs. the ≈ 1.6 V p-p jack range | External amplifier needed? | measure tap levels on the VCRs in use |
+| Q14 | Rare stall: the card stops writing frames ("the card stopped delivering frames"). Seen once with DV RF while a Sony DSR-1500 changed mode. A sync-triggered driver reaction is unlikely (doc 11 §2: no interrupt path). Candidates: an ADV7842 reset by a ground/ESD transient (maps back at their defaults), an FPGA input writer or clock left stuck, or a mis-detected stall | A stall ends the capture | read the state dump the stream prints at a stall (doc 12 §2.5); toggle the deck's modes repeatedly with the signal pin open vs. connected, and through an isolation transformer |
 
 ## Hardware details
 

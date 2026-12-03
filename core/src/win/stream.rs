@@ -111,6 +111,9 @@ pub struct StreamOptions {
     pub rf_clock: Option<(Arc<RfClock>, f64)>,
     /// Testing only: the DMA thread sleeps this long every N frames, `(sleep, N)`.
     pub test_stall: Option<(Duration, u64)>,
+    /// The registers as armed, compared with the chip in the state dump at a stall. `Device::stream`
+    /// fills it in; without it the dump still shows the state, only without the comparison.
+    pub expected: Option<Arc<super::diag::Expected>>,
 }
 
 impl Default for StreamOptions {
@@ -122,6 +125,7 @@ impl Default for StreamOptions {
             stop: Arc::new(AtomicBool::new(false)),
             rf_clock: None,
             test_stall: None,
+            expected: None,
         }
     }
 }
@@ -610,6 +614,7 @@ fn dma_run(
     let mut dropped = 0u32;
     let mut stalls = 0u64;
     let mut idle = true;
+    let mut notices = 0u32;
     let mut state_changes = 0u32;
 
     while sum.captured + sum.gaps < limit && !opts.stop.load(Ordering::Relaxed) {
@@ -624,8 +629,20 @@ fn dma_run(
             let mut st = 0u64;
             unsafe { (a.MWGetNotifyStatus)(ch.h, notify, &mut st) };
             if st & !sdk::NOTIFY_VIDEO_FRAME_BUFFERED != 0 {
+                // Signal or input change notifications: rare while armed, and the 250 ms state poll
+                // below can miss a short blink, so they are shown (capped) for tracing a stall.
                 let s = ch.signal()?;
-                say!("  [{:7.3}s] notify {st:#x}: signal {} {}x{}", t_start.elapsed().as_secs_f64(), sdk::state_name(s.state), { s.cx }, { s.cy });
+                notices += 1;
+                if notices <= STATE_CHANGES_SHOWN {
+                    warn!(
+                        "driver notification {st:#x} at {:.3} s of the stream: signal {} {}x{}{}",
+                        t_start.elapsed().as_secs_f64(),
+                        sdk::state_name(s.state),
+                        { s.cx },
+                        { s.cy },
+                        if notices == STATE_CHANGES_SHOWN { " (further notifications not shown)" } else { "" }
+                    );
+                }
             }
         }
         if last_tick.elapsed() >= Duration::from_millis(250) {
@@ -669,6 +686,7 @@ fn dma_run(
                     opts.stall.as_secs_f64(),
                     t_start.elapsed().as_secs_f64()
                 );
+                super::diag::dump(ch, opts.expected.as_deref());
                 sum.stalled = true;
                 break;
             }

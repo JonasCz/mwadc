@@ -52,6 +52,40 @@ PLL_DIV = cxTotal.
 STDI only measures sync arriving on a sync pin; the CP's own free-run generator cannot be routed to it. With nothing
 connected the driver therefore never sees a signal — hence the trick in §3.
 
+**What triggers a re-detection (decompile of 4458, 2026-12-02).** Every path ends in the same `_DetectSignalStatus`.
+A real sync on an input cannot reach it while armed through any of them.
+
+- **The 50–100 ms poll.** `adv7842_HouseKeepingHandler` calls `_DetectSignalStatus` directly.
+- **The ADV7842 interrupt** (front-end interrupt type 2, `_ADV7842InterruptSyncHandler`):
+  - It reads IO 0x84. If that is non-zero, it clears it (IO 0x85) and runs `_DetectSignalStatus`.
+  - It also services the HDMI and CEC groups (IO 0x51–0x53, 0x60–0x67, 0x7A–0x80).
+  - The interrupts that a sync on an analog input would raise are SSPD, STDI-valid and CP lock/unlock. They sit in the
+    IO 0x42–0x46 group: 0x42 raw, 0x43 status, 0x44 clear, 0x46 mask. Mainline Linux enables them with
+    `io_write(sd, 0x46, 0x9c)`.
+  - The Magewell lib never enables them. The init table `g_regItemsInit` (`tools/re/adv7842_regtable.py`) unmasks only
+    IO 0x55 = 0x01, 0x64 = 0xFF, 0x69 = 0x01, 0x7D = 0xFF, 0x82 = 0x01 and 0x87 = 0x28, with IO 0x40 = 0xE1 as the
+    INT1 configuration. No code writes IO 0x45 or 0x46. The masks therefore stay at their reset value, assumed to be 0
+    (not checked in UG-206).
+  - What the 0x83–0x87 group's bits 3 and 5 are is not known. Mainline does not use that group.
+- **The FPGA sync meter** (type 3) also runs `_DetectSignalStatus`. `_GetCPSignalStatus` uses the meter's measurement
+  only for VGA (input type 2). Component (type 8) passes 0 and always reads STDI.
+- **The FPGA video activity detector** (type 4, `_VADInterruptSyncHandler`) only adjusts the horizontal start and the
+  sampling phase. With a custom timing active it leaves the start at −1 (unchanged).
+
+**What `_DetectSignalStatus` touches on the real chip (Component).**
+- The STDI reads at 0x44 return the fake bytes while armed (§3).
+- The only real register it reads is IO 0x42[2] (`CP_LOCK_RAW`). That bit decides LOCKING vs LOCKED, and it is read
+  only once the timing has matched.
+- On a sync-info change it writes AFE 0x15 = 0x45 / 0x4F (sync stripper, real chip) and CP 0xC8 (EDID RAM while
+  armed). With the fake bytes constant, the sync info does not change.
+- `xi_front_end_SetVideoSignalStatus` counts the capture settings as changed from `state > 1`, which is true for both
+  LOCKING and LOCKED. So a LOCKING → LOCKED flip alone should not change the capture settings. Whether StartInput
+  reruns on it was not traced.
+
+So a sync-like signal on Ain4 (e.g. a deck changing mode) has no interrupt path into the driver. Masking the ADV7842
+interrupts would change nothing. The Windows lib (4323/4437) is assumed to be the same core; its init table has not
+been checked.
+
 **Reading frames.** If the capture call gets an explicit framestore slot index (0 … slots−1) instead of the
 "newest/next" constants, the lib never substitutes its "No signal / Locking" placeholder images and copies the slot as
 the FPGA wrote it. `mwadc` reads every slot in order and checks the device timestamps for skipped or torn frames.
