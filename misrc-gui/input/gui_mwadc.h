@@ -144,8 +144,12 @@ const char *gui_mwadc_missing_card(void);
 void gui_mwadc_show_sdk_missing(void);
 
 // Open (if needed), arm with the current settings and start streaming into
-// BUF_CAPTURE_RF + extraction + display. Returns 0 on success.
+// BUF_CAPTURE_RF + extraction + display. Runs on a worker thread (the card takes seconds to arm):
+// returns 0 once started, the result comes from gui_mwadc_poll_start(); -1 if it cannot start.
 int gui_mwadc_start(gui_app_t *app, int key);
+bool gui_mwadc_is_starting(void);
+// Per frame: 0 = still starting / nothing pending, 1 = capture started, -1 = start failed.
+int gui_mwadc_poll_start(gui_app_t *app);
 
 // Stop streaming (the card stays armed).
 void gui_mwadc_stop(gui_app_t *app);

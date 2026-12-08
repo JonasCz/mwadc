@@ -616,6 +616,9 @@ fn dma_run(
     let mut idle = true;
     let mut notices = 0u32;
     let mut state_changes = 0u32;
+    // Time spent waiting for the sink to return a buffer since the last reported skip: when frames are
+    // then skipped, the sink (the consumer of the frames) is what fell behind.
+    let mut sink_waited = Duration::ZERO;
 
     while sum.captured + sum.gaps < limit && !opts.stop.load(Ordering::Relaxed) {
         if let Some((d, every)) = opts.test_stall {
@@ -740,8 +743,13 @@ fn dma_run(
                 };
                 let Some(b) = b else { break };
                 let waited = t_wait.elapsed();
+                sink_waited += waited;
                 if waited >= Duration::from_millis(20) {
-                    warn!("  [{:7.3}s] frame pool empty: waited {:.0} ms for the sink", t_start.elapsed().as_secs_f64(), waited.as_secs_f64() * 1e3);
+                    warn!(
+                        "  [{:7.3}s] frame pool empty: the sink (the frames' consumer) is behind; DMA waited {:.0} ms for it to return a buffer",
+                        t_start.elapsed().as_secs_f64(),
+                        waited.as_secs_f64() * 1e3
+                    );
                 }
                 // The card moved on while we waited: look again before choosing the slot.
                 free.push(b);
@@ -806,13 +814,19 @@ fn dma_run(
         sum.torn += torn as u64;
         if gap > 0 || torn {
             warn!(
-                "  [{:7.3}s] frame {}: {} skipped before it{}, {} frame(s) were waiting (framestore {cmax})",
+                "  [{:7.3}s] frame {}: {} frame(s) lost before it{} (the card overwrote them before they were read; {} of {cmax} framestore slots were waiting); cause: {}",
                 t_start.elapsed().as_secs_f64(),
                 sum.captured,
                 gap,
-                if torn { ", torn" } else { "" },
-                waiting
+                if torn { ", and it is torn" } else { "" },
+                waiting,
+                if sink_waited.is_zero() {
+                    "DMA reads were late (the sink had returned its buffers: system or driver stall)".to_string()
+                } else {
+                    format!("the sink was behind (DMA waited {:.0} ms for buffers since the last loss)", sink_waited.as_secs_f64() * 1e3)
+                }
             );
+            sink_waited = Duration::ZERO;
         }
         rf_index += gap as u64 * spf;
         // Published here rather than in the sink: the audio side learns of the frame one
