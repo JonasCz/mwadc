@@ -215,8 +215,9 @@ card) was removed: the GUI never used it, and the levels it chose are easy to se
 the measurements behind it).
 
 **Settling.** With the clamp off, inputs settle with τ ≈ 28 s after every arm, and the CLI restores the card after
-each run. A CLI capture right after arming therefore starts off-centre and drifts into place; use `--settle 60`. The
-GUI keeps the card armed between captures, so it stays settled.
+each run. A capture right after arming therefore starts off-centre and drifts into place; use `--settle 60` in the
+CLI. The GUI arms the card on connect and restores it on disconnect, so wait a minute after connecting before
+recording.
 
 ## 7. C API (`mwadc_ffi.dll`) and MISRC-GUI
 
@@ -264,8 +265,8 @@ found, and the device is simply not listed without the DLL or a card.
   before. CH3/CH4 do not exist here: the quad, 3/4 and CH3/CH4 outputs are greyed "N/A" and
   write nothing while a Magewell card is selected (their saved toggles are kept for other devices), and the
   CH3/4 monitor choice plays CH1/2.
-- **Card lifetime:** the card stays armed across stop/start and is restored when another device starts or the GUI
-  exits.
+- **Card lifetime:** the card is armed on connect and restored to normal video use on disconnect (and when a start
+  fails).
 - **Toolbar:** the toolbar's MISRC/HSDAOH mode button reads "Mode: Magewell" and is greyed out. That toggle is the
   hsdaoh channel swap and backend choice, which do not apply here.
 - **Status bar:** `FPGA: 80°C` while the card is open (from the first capture until another device is chosen or the
