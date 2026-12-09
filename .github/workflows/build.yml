@@ -156,10 +156,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # skip-decompress: every artifact is a single file (archive: false), saved under its own
+      # name; without it the action unpacks the one that is itself a zip (the mwadc zip).
       - uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/files
           merge-multiple: true
+          skip-decompress: true
 
       # publish-release.sh looks for the files directly in the folder; make sure none ended up
       # in a sub-folder named after its artifact
