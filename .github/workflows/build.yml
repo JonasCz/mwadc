@@ -62,6 +62,13 @@ jobs:
     needs: setup
     runs-on: windows-2025
     timeout-minutes: 60
+    permissions:
+      contents: read
+      # signed build provenance for the files (actions/attest): the OIDC token for the
+      # Sigstore certificate, storing the attestation, and the artifact storage record
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v5
 
@@ -120,6 +127,18 @@ jobs:
         run: scripts/package.ps1 -SkipTests:$('${{ inputs.run_tests }}' -ne 'true')
 
       # --- Result ----------------------------------------------------------------------
+      # SLSA build provenance for each file, checked with
+      #   gh attestation verify <file> --repo <owner>/<repo>
+      # For MWCaptureRT.exe and its licence it only proves this workflow took them from
+      # Magewell's SDK download (whose hash is checked above), not that Magewell signed them.
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            build/package/mwadc-${{ needs.setup.outputs.version }}-windows-x86_64.zip
+            build/mwcapturert/MWCaptureRT.exe
+            build/mwcapturert/MWCaptureRT-RedistLicense.rtf
+
       # Each file is its own artifact, not a zip of it (archive: false: the download is the
       # file itself, the artifact is named after it).
       - name: Upload zip

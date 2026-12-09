@@ -35,3 +35,19 @@ run's commit with the three files and a `SHA256SUMS.txt`, titled `mwadc <version
 commits. A draft is only visible to maintainers until it is published on the Releases page (also the place to edit the
 notes). The run stops before building if a release for that version already exists (drafts included) or the tag is
 on another commit: bump `version` in `Cargo.toml` (`[workspace.package]`) first.
+
+## Attestations
+
+The build job signs SLSA build provenance for the three files with `actions/attest` (Sigstore, keyless; needs the
+`id-token`, `attestations` and `artifact-metadata` permissions, which the job asks for). Each attestation ties the
+file's SHA-256 to this repository, the workflow, the commit and the run, and is listed on the repository's
+Attestations page. Anyone can check a downloaded file, whether it came from a release or a run's artifacts:
+
+```
+gh attestation verify mwadc-<version>-windows-x86_64.zip --repo JonasCz/mwadc
+```
+
+For `MWCaptureRT.exe` and its licence this proves only that the workflow took them from Magewell's SDK download
+(whose SHA-256 it checks), not that Magewell signed them. `publish-release.sh` puts this command in the release notes,
+ahead of the notes GitHub generates. Attestations are free in public repositories; a private one needs GitHub
+Enterprise Cloud, or the step fails.
