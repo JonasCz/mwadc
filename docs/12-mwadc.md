@@ -267,16 +267,26 @@ found, and the device is simply not listed without the DLL or a card.
   CH3/4 monitor choice plays CH1/2.
 - **Card lifetime:** the card is armed on connect and restored to normal video use on disconnect (and when a start
   fails).
-- **Toolbar:** the toolbar's MISRC/HSDAOH mode button reads "Mode: Magewell" and is greyed out. That toggle is the
-  hsdaoh channel swap and backend choice, which do not apply here.
+- **Toolbar:** the toolbar's MISRC/HSDAOH mode button (the hsdaoh channel swap and backend choice, which do not apply
+  here) reads "Magewell settings..." ("Magewell..." / "MW..." on narrow windows) and opens the Magewell settings dialog.
+- **Linked capture settings:** with channel B Off, Settings → Capture shows RF B greyed out (N/A) with "Enable this in
+  Magewell settings first"; its RF B bits, tag and resample controls are disabled too. Resampling only goes below the
+  card's rate: the resample rate cycles through 5, 10, 20, 28.6, 35.8, 40, 50, 80 MSPS, those below the card's rate,
+  and an enabled resample rate at or above it (after a rate change) is lowered to the highest one below it (not
+  while recording). The rate box shows "from <rate> in Magewell settings". "Magewell settings" is an underlined
+  link to the dialog.
 - **Status bar:** `FPGA: 80°C` while the card is open (from the first capture until another device is chosen or the
   GUI exits), read once a second; yellow from 90 °C, red from 100 °C (Magewell: up to 100 °C is normal). It is
   the first readout to go when the bar is too narrow.
 - **Automation:** every row has a `mwadc_*` settings key (`--config`).
-- **Dual DVI:** each channel is listed as a card of its own ("Pro Capture Dual DVI Ch 1 (board N)" for the second),
+- **Device list:** a card is listed with its Windows name, device number (rotary switch) then product:
+  "[Magewell] 00 Pro Capture HDMI", "[Magewell] 01 Pro Capture DVI", …
+- **Dual DVI:** each channel is listed as a card of its own ("00-0 Pro Capture Dual DVI", "00-1 …" for the second),
   with its own settings (device serial suffixed `_CH1`). It has no line-in: the audio path stays silent.
 
-Settings → **Magewell ADC** (each row shows a one-line description under its name):
+**Magewell settings** dialog (toolbar button, or the links in Settings → Capture; each row shows a one-line
+description under its name). It opens while capturing and recording: inputs and sample rate are disabled then
+(disconnect to change them: they re-lock the card), everything else applies live.
 
 | Group | Setting | Values | What it does | Config key |
 |---|---|---|---|---|
@@ -291,7 +301,7 @@ Settings → **Magewell ADC** (each row shows a one-line description under its n
 
 The clamp is always off; levels are set by hand and apply live while capturing.
 
-Verified on the card (`--select-device "board N" … --auto-record 3`), all with 0 drops:
+Verified on the card (`--select-device "0N Pro Capture" … --auto-record 3`), all with 0 drops:
 
 - Record at 40 MSPS on both channels (with levels from a 40 s calibration, since removed): the test tones landed on
   the right channels at the predicted level.
